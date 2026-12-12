@@ -6,9 +6,9 @@ import { useTranslation } from 'react-i18next';
 import { default as Icon } from '@stremio/stremio-icons/react';
 import { useGoBack } from 'stremio-router';
 import Button from 'stremio/components/Button';
+import DownloadLogo from 'stremio/components/DownloadLogo';
 import styles from './FloatingNavBar.less';
 
-const SYMBOL_SRC = require('/assets/images/stremio_symbol.png');
 
 type Props = {
     backButton?: boolean;
@@ -27,8 +27,8 @@ const LogoPill = memo(({ backButton }: Props) => {
     }
 
     return (
-        <Button className={styles['brand']} href={'#/'} aria-label={'Stremio'} tabIndex={-1}>
-            <img className={styles['symbol']} src={SYMBOL_SRC} alt={' '} />
+        <Button className={styles['brand']} href={'#/downloads'} aria-label={'Unduhan'} tabIndex={-1}>
+            <DownloadLogo size={'1.75rem'} />
         </Button>
     );
 });

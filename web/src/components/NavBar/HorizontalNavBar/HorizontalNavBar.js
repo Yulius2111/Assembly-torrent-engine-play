@@ -9,6 +9,7 @@ const { Button } = require('stremio/components');
 const { default: Avatar } = require('stremio/components/Avatar');
 const { useFullscreen } = require('stremio/common/Fullscreen');
 const { useHorizontalNavGamepadNavigation } = require('stremio/services/GamepadNavigation');
+const { default: DownloadLogo } = require('stremio/components/DownloadLogo');
 const SearchBar = require('./SearchBar');
 const NavMenu = require('./NavMenu');
 const styles = require('./styles');
@@ -33,13 +34,9 @@ const HorizontalNavBar = React.memo(({ className, route, query, title, backButto
                         <Icon className={styles['icon']} name={'chevron-back'} />
                     </Button>
                     :
-                    <div className={styles['logo-container']}>
-                        <img
-                            className={styles['logo']}
-                            src={require('/assets/images/stremio_symbol.png')}
-                            alt={' '}
-                        />
-                    </div>
+                    <a className={styles['logo-container']} href={'#/downloads'} aria-label={'Unduhan'}>
+                        <DownloadLogo size={'1.75rem'} />
+                    </a>
             }
             {
                 typeof title === 'string' && title.length > 0 ?

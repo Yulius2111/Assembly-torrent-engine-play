@@ -1,56 +1,105 @@
-// Copyright (C) 2017-2024 Smart code 203358507
-
 @import (reference) '~stremio/common/screen-sizes.less';
 
 .downloads {
     .downloads-content {
         display: flex;
         flex-direction: column;
+        gap: 0.75rem;
         height: 100%;
+        padding: 1rem 1.5rem var(--floating-nav-clearance, 1.5rem);
+        overflow-y: auto;
+        box-sizing: border-box;
+
+        > * { flex: none; }
     }
 
-    .header {
+    .section-title {
+        font-size: 0.8125rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.04rem;
+        color: var(--foreground-color-secondary);
+    }
+
+    .card {
+        padding: 0.875rem 1rem;
+        border-radius: var(--border-radius);
+        background-color: var(--surface-background-color);
+        color: var(--foreground-color-primary);
+    }
+
+    .card-head {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+    }
+
+    .card-name {
+        flex: 1;
+        min-width: 0;
+        font-size: 0.9375rem;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .badge {
         flex: none;
+        padding: 0.1rem 0.5rem;
+        border-radius: 0.4rem;
+        font-size: 0.7rem;
+        font-weight: 700;
+        color: #10151f;
+    }
+
+    .bar {
+        height: 0.4rem;
+        margin: 0.6rem 0 0.4rem;
+        border-radius: 0.2rem;
+        background: rgba(255, 255, 255, 0.13);
+        overflow: hidden;
+    }
+
+    .bar-fill {
+        height: 100%;
+        border-radius: 0.2rem;
+        transition: width 0.4s linear;
+    }
+
+    .row, .row-muted {
         display: flex;
         justify-content: space-between;
-        gap: 1.5rem;
-        padding: 1.5rem;
-
-        .choices {
-            display: flex;
-            gap: 1rem;
-            width: 100%;
-        }
-
-        .search-bar {
-            min-width: 20rem;
-        }
-}
-
-    .content {
-        flex: 1;
-        min-height: 0;
-        padding: 0 1.5rem 1.5rem;
-        display: flex;
-        flex-direction: column;
-        justify-content: flex-start;
-        align-items: center;
-        width: 100%;
-        gap: 1.5rem;
-        overflow-y: auto;
-
-        .content-empty {
-            padding: 1.5rem 0;
-            font-size: 1.5rem;
-            color: var(--foreground-color-primary);
-        }
+        font-size: 0.78rem;
     }
-}
 
-:global(html[data-nav-style="minimalistic"]) {
-    .downloads {
-        .content {
-            padding-bottom: max(0.25rem, var(--floating-nav-clearance, 0rem));
-        }
+    .row-muted { color: var(--foreground-color-secondary); }
+
+    .error {
+        margin-top: 0.3rem;
+        font-size: 0.78rem;
+        color: #e88f8f;
+    }
+
+    .actions {
+        display: flex;
+        justify-content: space-between;
+        margin-top: 0.7rem;
+    }
+
+    .btn {
+        padding: 0.5rem 1.1rem;
+        border-radius: 0.65rem;
+        font-size: 0.85rem;
+        font-weight: 500;
+        background: rgba(255, 255, 255, 0.13);
+
+        &:disabled { opacity: 0.4; }
+    }
+
+    .empty {
+        padding: 3rem 1rem;
+        text-align: center;
+        line-height: 1.5;
+        color: var(--foreground-color-secondary);
     }
 }

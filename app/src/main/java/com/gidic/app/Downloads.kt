@@ -26,7 +26,7 @@ import java.net.URL
 import java.net.URLDecoder
 import java.util.concurrent.atomic.AtomicBoolean
 
-enum class DlState(val label: String) { QUEUED("Queued"), DOWNLOADING("Downloading"), COMPLETED("Completed"), CANCELED("Canceled"), FAILED("Failed") }
+enum class DlState(val label: String) { QUEUED("Queued"), DOWNLOADING("Downloading"), PAUSED("Paused"), COMPLETED("Completed"), CANCELED("Canceled"), FAILED("Failed") }
 
 class DlItem(val id: Long, val url: String, val name: String, val total: Long, val dest: File, val torrHash: String? = null) {
     var state by mutableStateOf(DlState.QUEUED)
@@ -34,6 +34,7 @@ class DlItem(val id: Long, val url: String, val name: String, val total: Long, v
     var speed by mutableStateOf(0.0)          // byte per detik
     var error by mutableStateOf("")
     val cancelFlag = AtomicBoolean(false)
+    val pauseFlag = AtomicBoolean(false)
     val percent: Int get() = if (total > 0) ((downloaded * 100) / total).toInt().coerceIn(0, 100) else 0
     val etaSec: Long get() = if (state == DlState.DOWNLOADING && speed > 1.0 && total > 0) ((total - downloaded) / speed).toLong() else -1L
 }
@@ -154,7 +155,7 @@ object DownloadCenter {
 
     /** Tahan torrent di server selama masih ada unduhan yang memakainya. */
     fun holds(hash: String): Boolean = items.any {
-        it.torrHash.equals(hash, true) && (it.state == DlState.QUEUED || it.state == DlState.DOWNLOADING)
+        it.torrHash.equals(hash, true) && (it.state == DlState.QUEUED || it.state == DlState.DOWNLOADING || it.state == DlState.PAUSED)
     }
 
     /** Tambahkan magnet ke TorrServer lalu ambil daftar file. Panggil dari thread latar. */
@@ -210,10 +211,35 @@ object DownloadCenter {
         pump(ctx.applicationContext)
     }
 
+    /** Jeda: item antre langsung PAUSED; yang sedang jalan berhenti di loop baca dan file .part dipertahankan. */
+    fun pause(ctx: Context, it: DlItem) {
+        when (it.state) {
+            DlState.QUEUED -> it.state = DlState.PAUSED
+            DlState.DOWNLOADING -> it.pauseFlag.set(true)
+            else -> {}
+        }
+        pump(ctx.applicationContext)
+    }
+
+    /** Lanjut dari byte terakhir (Range). Juga dipakai sebagai "coba lagi" untuk item gagal. */
+    fun resume(ctx: Context, it: DlItem) {
+        if (it.state == DlState.DOWNLOADING && it.pauseFlag.get()) { it.pauseFlag.set(false); return }
+        if (it.state == DlState.PAUSED || (it.state == DlState.FAILED && it.url.isNotEmpty())) {
+            it.pauseFlag.set(false); it.cancelFlag.set(false); it.error = ""
+            it.state = DlState.QUEUED
+            pump(ctx.applicationContext)
+        }
+    }
+
+    /** Hapus dari daftar DAN hapus file aslinya (hasil unduhan maupun sisa .part). */
     fun delete(ctx: Context, it: DlItem) {
-        cancel(ctx, it)
+        it.cancelFlag.set(true)
+        if (it.state == DlState.QUEUED || it.state == DlState.PAUSED) it.state = DlState.CANCELED
         items.remove(it)
-        if (it.state != DlState.COMPLETED) try { File(it.dest.path + ".part").delete() } catch (_: Exception) {}
+        val paths = ArrayList<String>()
+        try { val part = File(it.dest.path + ".part"); if (part.exists()) part.delete() } catch (_: Exception) {}
+        try { if (it.dest.exists() && it.dest.delete()) paths.add(it.dest.path) } catch (_: Exception) {}
+        if (paths.isNotEmpty()) try { android.media.MediaScannerConnection.scanFile(ctx.applicationContext, paths.toTypedArray(), null, null) } catch (_: Exception) {}
         releaseTorrent(it)
         pump(ctx.applicationContext)
     }
@@ -291,16 +317,19 @@ object DownloadCenter {
         val part = File(it.dest.path + ".part")
         var conn: HttpURLConnection? = null
         try {
-            conn = open(it.url, "GET", null, if (it.torrHash != null) 180_000 else 20000)
+            var from = 0L
+            if (it.downloaded > 0 && part.exists() && part.length() == it.downloaded) from = it.downloaded else it.downloaded = 0L
+            conn = open(it.url, "GET", if (from > 0) "bytes=$from-" else null, if (it.torrHash != null) 180_000 else 20000)
             if (conn.responseCode != 200 && conn.responseCode != 206) throw Exception("HTTP ${conn.responseCode}")
+            if (from > 0 && conn.responseCode == 200) { from = 0L; it.downloaded = 0L }   // server mengabaikan Range: mulai dari awal
             var lastT = System.currentTimeMillis()
-            var lastB = 0L
+            var lastB = it.downloaded
             var ema = 0.0
             val buf = ByteArray(64 * 1024)
             conn.inputStream.use { ins ->
-                FileOutputStream(part).use { out ->
+                FileOutputStream(part, from > 0).use { out ->
                     while (true) {
-                        if (it.cancelFlag.get()) break
+                        if (it.cancelFlag.get() || it.pauseFlag.get()) break
                         val n = ins.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
@@ -318,6 +347,8 @@ object DownloadCenter {
             if (it.cancelFlag.get()) {
                 part.delete()
                 it.state = DlState.CANCELED
+            } else if (it.pauseFlag.get()) {
+                it.state = DlState.PAUSED
             } else {
                 if (it.total > 0 && it.downloaded < it.total) throw Exception("Terputus sebelum selesai")
                 if (it.dest.exists()) it.dest.delete()
@@ -328,9 +359,13 @@ object DownloadCenter {
                 } catch (_: Exception) {}
             }
         } catch (e: Exception) {
-            part.delete()
-            it.error = e.message ?: "Gagal"
-            it.state = if (it.cancelFlag.get()) DlState.CANCELED else DlState.FAILED
+            if (it.pauseFlag.get() && !it.cancelFlag.get()) {
+                it.state = DlState.PAUSED   // putus karena dijeda: .part dipertahankan
+            } else {
+                part.delete()
+                it.error = e.message ?: "Gagal"
+                it.state = if (it.cancelFlag.get()) DlState.CANCELED else DlState.FAILED
+            }
         } finally {
             try { conn?.disconnect() } catch (_: Exception) {}
             it.speed = 0.0

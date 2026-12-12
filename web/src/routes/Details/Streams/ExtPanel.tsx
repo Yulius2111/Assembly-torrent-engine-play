@@ -8,6 +8,10 @@ const chip = (on: boolean) => ({ padding: '0.6rem 1.2rem', borderRadius: '2rem',
 const size = (b: number) => b >= 1e9 ? (b / 1e9).toFixed(2) + ' GB' : Math.round((b || 0) / 1e6) + ' MB';
 const row = { display: 'block', width: '100%', textAlign: 'left' as const, padding: '0.9rem 1rem', color: '#fff', background: 'transparent', wordBreak: 'break-word' as const };
 
+const bigPlay = { ...chip(true), display: 'block', width: '100%', padding: '1rem 1.2rem', fontSize: '1.2rem', fontWeight: 600, textAlign: 'center' as const, borderRadius: '2rem' };
+const smallBtn = { padding: '0.45rem 1.1rem', borderRadius: '2rem', color: '#fff', fontSize: '0.85rem', background: 'rgba(255,255,255,0.12)' };
+const grayBtn = { display: 'block', width: '100%', padding: '0.9rem 1.2rem', borderRadius: '2rem', color: '#fff', fontSize: '1rem', fontWeight: 500, textAlign: 'center' as const, background: 'rgba(255,255,255,0.14)' };
+
 const Last = () => <span style={{ marginLeft: '0.5rem', padding: '0.1rem 0.6rem', borderRadius: '1rem', background: '#22b365', fontSize: '0.8rem', fontWeight: 700 }}>Last</span>;
 const recall = (key: string) => { try { return localStorage.getItem(key); } catch (_) { return null; } };
 const remember = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch (_) { return; } };
@@ -111,6 +115,17 @@ const Parsed = ({ magnet }: { magnet: string }) => {
             trackers: [...params.getAll('tr'), 'udp://tracker.opentrackr.org:1337/announce', 'udp://open.demonii.com:1337/announce'],
         }));
     };
+    const [dlOpen, setDlOpen] = useState(false);
+    const [checked, setChecked] = useState<number[]>([]);
+    const direct = () => {
+        setStatus('Menghubungkan ke torrent...');
+        native().play(JSON.stringify({
+            infoHash: hash.toLowerCase(),
+            title: dn,
+            trackers: [...params.getAll('tr'), 'udp://tracker.opentrackr.org:1337/announce', 'udp://open.demonii.com:1337/announce'],
+        }));
+    };
+    const queue = (f: any) => addUnduhan({ title: 'Ext.to', description: `${f.name}\n💾 ${size(f.size)}`, magnet, source: 'ext', fileIdx: f.i });
     const episode = (f: any) => f.name.match(/s(\d+)\W?e(\d+)/i);
     const videos = (files || []).filter((f) => /\.(mkv|mp4|avi|m4v|ts|mov|webm)$/i.test(f.name));
     const episodes = videos.filter(episode).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
@@ -142,7 +157,13 @@ const Parsed = ({ magnet }: { magnet: string }) => {
                 <p>{[meta?.runtime, meta?.releaseInfo, meta?.imdbRating && 'IMDb ' + meta.imdbRating].filter(Boolean).join('  ')}</p>
                 <p>{meta?.description}</p>
                 <p>{(meta?.genres || []).map((g: string) => <span key={g} style={{ ...chip(false), display: 'inline-block', marginRight: '0.5rem' }}>{g}</span>)}</p>
-                {main ? <button style={chip(true)} onClick={() => play(main)}>▶ Play ({size(main.size)})</button> : null}
+                {!files ? <button style={grayBtn} onClick={direct}>Magnet</button> : null}
+                {main ? <button style={bigPlay} onClick={() => play(main)}>▶ Play ({size(main.size)})</button> : null}
+                {main ?
+                    <div style={{ marginTop: '0.7rem' }}>
+                        <button style={smallBtn} onClick={() => { queue(main); setStatus('Masuk ke Unduhan'); setTimeout(() => setStatus(''), 2500); }}>↓ Download</button>
+                    </div>
+                    : null}
                 {status ? <p role={'status'} style={{ color: '#aaa' }}>{status}</p> : null}
             </div>
             {seasons.length ?
@@ -154,6 +175,81 @@ const Parsed = ({ magnet }: { magnet: string }) => {
             {others.length ? <h3 style={{ padding: '0 1rem' }}>File lain</h3> : null}
             {others.map(item)}
             {files && !main && !episodes.length ? <p style={{ padding: '0 1rem' }}>Tidak ada video 300 MB ke atas.</p> : null}
+            {episodes.length ?
+                <div style={{ padding: '1.5rem 1rem 3rem' }}>
+                    <button style={smallBtn} onClick={() => { setChecked([]); setDlOpen(true); }}>↓ Download</button>
+                </div>
+                : null}
+            {dlOpen ? <DownloadPopup
+                episodes={episodes}
+                meta={meta}
+                episode={episode}
+                checked={checked}
+                setChecked={setChecked}
+                onClose={() => setDlOpen(false)}
+                onConfirm={() => {
+                    const picked = episodes.filter((f) => checked.includes(f.i));
+                    picked.forEach(queue);
+                    setDlOpen(false);
+                    setStatus(`${picked.length} episode masuk ke Unduhan`);
+                    setTimeout(() => setStatus(''), 3000);
+                }}
+            /> : null}
+        </div>
+    );
+};
+
+const DownloadPopup = ({ episodes, meta, episode, checked, setChecked, onClose, onConfirm }: any) => {
+    const title = (f: any) => {
+        const m = episode(f);
+        const v = m && meta?.videos?.find((x: any) => x.season === +m[1] && (x.episode ?? x.number) === +m[2]);
+        return v ? `S${v.season} E${+m![2]}. ${v.name || v.title}` : f.name;
+    };
+    const seasons: number[] = Array.from(new Set<number>(episodes.map((f: any) => +episode(f)![1]))).sort((a: number, b: number) => a - b);
+    const all = episodes.length > 0 && checked.length === episodes.length;
+    const toggle = (i: number) => setChecked(checked.includes(i) ? checked.filter((x: number) => x !== i) : [...checked, i]);
+    const toggleSeason = (list: any[]) => {
+        const ids = list.map((f) => f.i);
+        const every = ids.every((i) => checked.includes(i));
+        setChecked(every ? checked.filter((i: number) => !ids.includes(i)) : Array.from(new Set([...checked, ...ids])));
+    };
+    const box = (on: boolean) => <span style={{ flex: 'none', width: '1.3rem', height: '1.3rem', borderRadius: '0.3rem', border: '2px solid ' + (on ? '#2563eb' : '#888'), background: on ? '#2563eb' : 'transparent', color: '#fff', fontSize: '0.85rem', lineHeight: '1.1rem', textAlign: 'center' }}>{on ? '✓' : ''}</span>;
+    const total = episodes.filter((f: any) => checked.includes(f.i)).reduce((n: number, f: any) => n + (f.size || 0), 0);
+
+    return (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 10000, background: 'rgba(0,0,0,0.65)', display: 'flex', alignItems: 'flex-end' }} onClick={onClose}>
+            <div style={{ width: '100%', maxHeight: '85%', display: 'flex', flexDirection: 'column', background: '#1b1a26', borderRadius: '1.2rem 1.2rem 0 0', color: '#fff' }} onClick={(e) => e.stopPropagation()}>
+                <div style={{ display: 'flex', alignItems: 'center', padding: '1rem 1rem 0.5rem' }}>
+                    <b style={{ flex: 1, fontSize: '1.1rem' }}>Download</b>
+                    <button style={{ ...row, width: 'auto', display: 'flex', gap: '0.6rem', alignItems: 'center', padding: '0.4rem 0.2rem' }} onClick={() => setChecked(all ? [] : episodes.map((f: any) => f.i))}>
+                        {box(all)}<span>Semua</span>
+                    </button>
+                </div>
+                <div style={{ flex: 1, overflowY: 'auto', padding: '0 0.5rem' }}>
+                    {seasons.map((n) => {
+                        const list = episodes.filter((f: any) => +episode(f)![1] === n);
+                        const every = list.every((f: any) => checked.includes(f.i));
+                        return (
+                            <div key={n}>
+                                <button style={{ ...row, display: 'flex', gap: '0.8rem', alignItems: 'center', fontWeight: 700, color: '#9ec1ff' }} onClick={() => toggleSeason(list)}>
+                                    {box(every)}<span>Season {n} ({list.length})</span>
+                                </button>
+                                {list.map((f: any) => (
+                                    <button key={f.i} style={{ ...row, display: 'flex', gap: '0.8rem', alignItems: 'center' }} onClick={() => toggle(f.i)}>
+                                        {box(checked.includes(f.i))}
+                                        <span style={{ flex: 1 }}>{title(f)}<br /><small style={{ color: '#aaa' }}>{size(f.size)}</small></span>
+                                    </button>
+                                ))}
+                            </div>
+                        );
+                    })}
+                </div>
+                <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', padding: '0.8rem 1rem 1rem' }}>
+                    <span style={{ flex: 1, color: '#aaa', fontSize: '0.85rem' }}>{checked.length} dipilih{checked.length ? ' · ' + size(total) : ''}</span>
+                    <button style={smallBtn} onClick={onClose}>Batal</button>
+                    <button style={{ ...smallBtn, background: checked.length ? '#2563eb' : 'rgba(255,255,255,0.12)', opacity: checked.length ? 1 : 0.5 }} disabled={!checked.length} onClick={onConfirm}>↓ Download</button>
+                </div>
+            </div>
         </div>
     );
 };

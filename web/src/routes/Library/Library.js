@@ -12,7 +12,6 @@ const { default: toPath } = require('stremio-router/toPath');
 const { DelayedRenderer, Image, MainNavBars, LibItem } = require('stremio/components');
 const { default: Placeholder } = require('./Placeholder');
 const { default: SegmentedControl } = require('stremio/components/SegmentedControl');
-const { default: UnduhanList } = require('./UnduhanList');
 const { default: OfflineList } = require('./OfflineList');
 const { readLibraryPrefs } = require('stremio/common/libraryPrefs');
 const useLibrary = require('./useLibrary');
@@ -22,11 +21,13 @@ const styles = require('./styles');
 const SCROLL_TO_BOTTOM_TRESHOLD = 400;
 const LIBRARY_TABS = [
     { value: 'library', label: 'Library' },
-    { value: 'offline', label: 'Offline' },
-    { value: 'unduhan', label: 'Unduhan' }
+    { value: 'offline', label: 'Offline' }
 ];
 const readTab = () => {
-    try { return sessionStorage.getItem('v3LibTab') || 'library'; } catch (_) { return 'library'; }
+    try {
+        const saved = sessionStorage.getItem('v3LibTab');
+        return LIBRARY_TABS.some((tab) => tab.value === saved) ? saved : 'library';
+    } catch (_) { return 'library'; }
 };
 
 function withModel(Library) {
@@ -123,13 +124,10 @@ const Library = ({ model }) => {
                                 null
                         }
                         {
-                            activeTab === 'unduhan' ?
-                                <UnduhanList />
+                            activeTab === 'offline' ?
+                                <OfflineList />
                                 :
-                                activeTab === 'offline' ?
-                                    <OfflineList />
-                                    :
-                                    null
+                                null
                         }
                         {
                             activeTab !== 'library' ?

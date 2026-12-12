@@ -34,6 +34,7 @@ import kotlinx.coroutines.withContext
 private fun badgeColor(s: DlState): Color = when (s) {
     DlState.QUEUED -> Color(0xFF8E9BAE)
     DlState.DOWNLOADING -> Color(0xFF22B8D8)
+    DlState.PAUSED -> Color(0xFFE0A33A)
     DlState.COMPLETED -> Color(0xFF54B88F)
     DlState.CANCELED -> Color(0xFFE0A33A)
     DlState.FAILED -> Color(0xFFE88F8F)
@@ -48,7 +49,9 @@ private fun MiniBtn(text: String, enabled: Boolean, color: Color, onClick: () ->
 }
 
 @Composable
-private fun DlCard(it: DlItem, onCancel: () -> Unit, onDelete: () -> Unit) {
+private fun DlCard(it: DlItem, onToggle: () -> Unit, onDelete: () -> Unit) {
+    var armed by remember { mutableStateOf(false) }
+    LaunchedEffect(armed) { if (armed) { kotlinx.coroutines.delay(3000); armed = false } }
     val p by animateFloatAsState(it.percent / 100f, label = "dlp")
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(RowBg).padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -78,9 +81,13 @@ private fun DlCard(it: DlItem, onCancel: () -> Unit, onDelete: () -> Unit) {
             Text(it.error, color = Color(0xFFE88F8F), fontSize = 12.sp)
         }
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MiniBtn("Cancel", it.state == DlState.QUEUED || it.state == DlState.DOWNLOADING, Color(0xFFF5A623), onCancel)
-            MiniBtn("Delete", true, Color(0xFFE88F8F), onDelete)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            // Play/Pause di depan, Delete di belakang (dipisah jauh); Delete ikut menghapus file aslinya.
+            val canToggle = it.state == DlState.QUEUED || it.state == DlState.DOWNLOADING || it.state == DlState.PAUSED || (it.state == DlState.FAILED && it.url.isNotEmpty())
+            val label = if (it.state == DlState.PAUSED || it.state == DlState.FAILED) "Play" else "Pause"
+            MiniBtn(label, canToggle, Color(0xFF22B8D8), onToggle)
+            Spacer(Modifier.weight(1f))
+            MiniBtn(if (armed) "Hapus file?" else "Delete", true, Color(0xFFE88F8F)) { if (armed) { armed = false; onDelete() } else armed = true }
         }
     }
 }
@@ -214,7 +221,11 @@ fun DownloadScreen(onBack: () -> Unit) {
             }
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
                 items(dlItems.toList(), key = { it.id }) { d ->
-                    DlCard(d, onCancel = { DownloadCenter.cancel(ctx, d) }, onDelete = { DownloadCenter.delete(ctx, d) })
+                    DlCard(
+                        d,
+                        onToggle = { if (d.state == DlState.PAUSED || d.state == DlState.FAILED) DownloadCenter.resume(ctx, d) else DownloadCenter.pause(ctx, d) },
+                        onDelete = { DownloadCenter.delete(ctx, d) }
+                    )
                 }
             }
             if (dlItems.isEmpty()) {

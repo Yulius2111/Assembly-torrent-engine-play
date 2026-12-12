@@ -4,7 +4,7 @@ import { removeUnduhan, useUnduhan } from 'stremio/common/unduhan';
 import styles from './UnduhanList.less';
 
 // Tab "Unduhan": magnet hasil geser-kanan, terbaru di atas. Ikon play diganti X merah (hapus dari daftar).
-const UnduhanList = () => {
+const UnduhanList = ({ quiet = false }: { quiet?: boolean }) => {
     const items = useUnduhan();
 
     const open = (magnet: string) => {
@@ -16,6 +16,7 @@ const UnduhanList = () => {
     };
 
     if (items.length === 0) {
+        if (quiet) return null;
         return <div className={styles['empty']}>Belum ada unduhan. Geser sebuah stream ke kanan sampai lewat 65% untuk menyimpannya di sini.</div>;
     }
 

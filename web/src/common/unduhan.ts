@@ -39,7 +39,8 @@ export const magnetHash = (magnet: string): string => {
 
 // Item baru selalu di paling atas; magnet yang sama dipindah ke atas, tidak dobel.
 export const addUnduhan = (item: Omit<UnduhanItem, 'id' | 'addedAt'>) => {
-    const id = magnetHash(item.magnet);
+    // Satu torrent bisa berisi banyak episode: id = hash + indeks file supaya tidak saling menimpa.
+    const id = magnetHash(item.magnet) + (item.fileIdx !== undefined && item.fileIdx !== null ? ':' + item.fileIdx : '');
     const items = read().filter((existing) => existing.id !== id);
     items.unshift({ ...item, id, addedAt: Date.now() });
     write(items);
@@ -86,4 +87,43 @@ export const magnetFromStream = (stream: any): string | null => {
     const last = items[items.length - 1];
     write(items.slice(0, -1));
     return JSON.stringify(last);
+};
+
+// ---- Progres Download Manager (engine native), dibaca tiap detik selama halaman terbuka ----
+export type NativeDownload = {
+    id: string,
+    name: string,
+    state: 'QUEUED' | 'DOWNLOADING' | 'PAUSED' | 'COMPLETED' | 'CANCELED' | 'FAILED',
+    label: string,
+    total: number,
+    downloaded: number,
+    speed: number,
+    eta: number,
+    error: string,
+};
+
+const nativeBridge = () => (window as any).StremioNative;
+
+export const useNativeDownloads = (): NativeDownload[] => {
+    const [items, setItems] = useState<NativeDownload[]>([]);
+    useEffect(() => {
+        const bridge = nativeBridge();
+        if (!bridge || typeof bridge.dlList !== 'function') return;
+        const poll = () => {
+            try {
+                const next = JSON.parse(bridge.dlList() || '[]');
+                setItems((prev) => JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
+            } catch (_) {
+                // abaikan
+            }
+        };
+        poll();
+        const timer = window.setInterval(poll, 1000);
+        return () => window.clearInterval(timer);
+    }, []);
+    return items;
+};
+
+export const nativeDownloadAction = (action: 'dlPause' | 'dlResume' | 'dlDelete', id: string) => {
+    try { nativeBridge()?.[action]?.(id); } catch (_) { /* abaikan */ }
 };

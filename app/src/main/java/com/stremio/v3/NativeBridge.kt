@@ -137,6 +137,35 @@ class NativeBridge(activity: Activity) {
         try { OfflineScan.removeCustomFolder(act.applicationContext, path) } catch (_: Throwable) {}
     }
 
+    // ---- Download Manager (daftar progres di halaman Unduhan UI) ----
+    /** JSON: [{id,name,state,label,total,downloaded,speed,eta,error}], terbaru di atas. */
+    @JavascriptInterface
+    fun dlList(): String = try {
+        val a = JSONArray()
+        for (d in com.gidic.app.DownloadCenter.items.toList()) {
+            a.put(JSONObject().put("id", d.id.toString()).put("name", d.name).put("state", d.state.name).put("label", d.state.label)
+                .put("total", d.total).put("downloaded", d.downloaded).put("speed", d.speed).put("eta", d.etaSec).put("error", d.error))
+        }
+        a.toString()
+    } catch (_: Throwable) { "[]" }
+
+    private fun dl(id: String, f: (android.content.Context, com.gidic.app.DlItem) -> Unit) {
+        val act = ref.get() ?: return
+        act.runOnUiThread {
+            try { com.gidic.app.DownloadCenter.items.firstOrNull { it.id.toString() == id }?.let { f(act.applicationContext, it) } } catch (_: Throwable) {}
+        }
+    }
+
+    @JavascriptInterface
+    fun dlPause(id: String) = dl(id) { c, d -> com.gidic.app.DownloadCenter.pause(c, d) }
+
+    @JavascriptInterface
+    fun dlResume(id: String) = dl(id) { c, d -> com.gidic.app.DownloadCenter.resume(c, d) }
+
+    /** Hapus dari daftar sekaligus menghapus file aslinya. */
+    @JavascriptInterface
+    fun dlDelete(id: String) = dl(id) { c, d -> com.gidic.app.DownloadCenter.delete(c, d) }
+
     @JavascriptInterface
     fun exitApp() {
         ref.get()?.runOnUiThread { ref.get()?.finishAndRemoveTask() }
