@@ -2,7 +2,7 @@ import React from 'react';
 import OfflineView from './offline/OfflineView';
 import styles from './UnduhanList.less';
 
-// Pembatas error: kalau fitur eksperimen ini bermasalah, hanya tab Offline yang terdampak.
+// Pembatas error: kalau pustaka lokal bermasalah, hanya tab ini yang terdampak.
 class OfflineBoundary extends React.Component<{ children: React.ReactNode }, { failed: boolean }> {
     state = { failed: false };
 
@@ -12,7 +12,7 @@ class OfflineBoundary extends React.Component<{ children: React.ReactNode }, { f
 
     render() {
         return this.state.failed ?
-            <div className={styles['empty']}>Tab Offline (eksperimen) gagal dimuat. Bagian lain tetap normal.</div>
+            <div className={styles['empty']}>Pustaka lokal gagal dimuat. Bagian lain tetap normal.</div>
             :
             this.props.children;
     }

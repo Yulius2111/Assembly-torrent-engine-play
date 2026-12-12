@@ -104,13 +104,13 @@ class NativeBridge(activity: Activity) {
         a.runOnUiThread { try { OfflineScan.request(a) } catch (_: Throwable) {} }
     }
 
-    /** Hasil dikirim ke web sebagai event 'offlinescan' dengan detail {files:[...]} atau {error:"..."}. */
+    /** Pindai inkremental (durasi hanya dihitung untuk file baru). Hasil dikirim sebagai event 'offlinescan' {files:[...]} atau {error}. */
     @JavascriptInterface
-    fun offlineScan(minMb: Int) {
+    fun offlineScan() {
         val act = ref.get() as? MainActivity ?: return
         Thread {
             val detail = try {
-                JSONObject().put("files", OfflineScan.scan(minMb.coerceAtLeast(1) * 1048576L))
+                JSONObject().put("files", OfflineScan.scan(act.applicationContext))
             } catch (t: Throwable) {
                 JSONObject().put("files", JSONArray()).put("error", t.message ?: "gagal memindai")
             }

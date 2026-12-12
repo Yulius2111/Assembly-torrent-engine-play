@@ -137,6 +137,11 @@ class MainActivity : ComponentActivity() {
             } catch (_: Throwable) {}
         }.start()
         feeder = DownloadFeeder(this).also { it.start() }
+
+        // Pustaka lokal: minta izin akses file sejak app dibuka (sekali per peluncuran); kalau sudah diizinkan langsung pindai di latar.
+        try {
+            if (!OfflineScan.hasAccess(this)) OfflineScan.request(this) else OfflineScan.warm(this)
+        } catch (_: Throwable) {}
     }
 
     private fun startWeb() {
@@ -155,6 +160,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Kembali dari layar izin: mulai pindai latar.
+        try { if (OfflineScan.hasAccess(this)) OfflineScan.warm(this) } catch (_: Throwable) {}
         val c = WindowCompat.getInsetsController(window, window.decorView)
         c.show(WindowInsetsCompat.Type.systemBars())
     }

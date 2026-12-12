@@ -1,17 +1,28 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Icon from '@stremio/stremio-icons/react';
+import SegmentedControl from 'stremio/components/SegmentedControl';
+import MetaItemJs from 'stremio/components/MetaItem';
+import useProfile from 'stremio/common/useProfile';
+import libraryStyles from '../styles.less';
 import { groupFiles } from './parse';
 import type { Entry, ParsedFile } from './parse';
 import {
-    PROGRESS_EVENT, cachedMeta, loadCachedFiles, lookupMeta, playFile, progressRatio, readProgress, saveCachedFiles,
+    DEFAULT_CFG, PROGRESS_EVENT, cachedMeta, clearMetas, loadCachedFiles, lookupMeta, passesCfg, playFile, progressRatio,
+    readCfg, readProgress, saveCachedFiles, saveCfg, syncAddonSignature,
 } from './store';
-import type { Meta, Progress } from './store';
+import type { AddonRef, Cfg, Meta, Progress } from './store';
 import styles from './Offline.less';
 
-// EKSPERIMEN: tab Offline. Memindai semua video di HP lalu menampilkannya seperti library Stremio.
-const MIN_MB = 300;
+// Pustaka lokal: tab Movie / Series memakai komponen asli Stremio. Batas menit/MB (bekas tab Undefined) ada di panel kontrol (ikon gear).
+const MetaItem = MetaItemJs as unknown as React.ComponentType<Record<string, unknown>>;
 const native = () => (window as any).StremioNative;
 const gb = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : `${Math.round(bytes / 1e6)} MB`);
 const pad = (n: number | null) => String(n ?? 0).padStart(2, '0');
+const hm = (ms?: number) => {
+    if (!ms || ms <= 0) return '';
+    const min = Math.round(ms / 60000);
+    return min >= 60 ? `${Math.floor(min / 60)}j ${min % 60}m` : `${min} mnt`;
+};
 
 const usePositions = () => {
     const [progress, setProgress] = useState<Record<string, Progress>>(readProgress);
@@ -33,7 +44,7 @@ const FileRow = ({ file, title, label, progress }: { file: ParsedFile, title: st
         <div>
             <div className={styles['file-name']}>{label}</div>
             <div className={styles['file-dir']}>{file.dir}</div>
-            <div className={styles['file-meta']}>{gb(file.size)}{progress?.at ? ' • pernah diputar' : ''}</div>
+            <div className={styles['file-meta']}>{[gb(file.size), hm(file.dur), progress?.at ? 'pernah diputar' : ''].filter(Boolean).join(' • ')}</div>
         </div>
         <Bar ratio={progressRatio(progress)} />
     </button>
@@ -87,20 +98,86 @@ const Detail = ({ entry, meta, progress, onClose }: { entry: Entry, meta: Meta |
     );
 };
 
+type StepperProps = { label: string, value: number, step: number, unit: string, onChange: (value: number) => void };
+const Stepper = ({ label, value, step, unit, onChange }: StepperProps) => (
+    <div className={styles['row']}>
+        <div className={styles['label']}>{label}</div>
+        <div className={styles['stepper']}>
+            <button aria-label={'Kurangi'} onClick={() => onChange(Math.max(0, value - step))}>−</button>
+            <input
+                type={'number'}
+                inputMode={'numeric'}
+                min={0}
+                value={value}
+                aria-label={`${label} (${unit})`}
+                onChange={(e) => onChange(Math.max(0, Math.floor(Number(e.target.value) || 0)))}
+            />
+            <button aria-label={'Tambah'} onClick={() => onChange(value + step)}>+</button>
+        </div>
+    </div>
+);
+
+type PanelProps = {
+    cfg: Cfg,
+    total: number,
+    hidden: number,
+    access: boolean,
+    scanning: boolean,
+    onCfg: (cfg: Cfg) => void,
+    onScan: () => void,
+    onAccess: () => void,
+    onRefreshCovers: () => void,
+};
+const ControlPanel = ({ cfg, total, hidden, access, scanning, onCfg, onScan, onAccess, onRefreshCovers }: PanelProps) => (
+    <div className={styles['panel']}>
+        <div className={styles['panel-title']}>Kontrol pustaka</div>
+        <div className={styles['panel-hint']}>
+            Video di bawah batas ini tidak ditampilkan di tab Movie maupun Series. Add-on (cover &amp; info) mengikuti add-on yang terpasang di aplikasi Stremio ini.
+        </div>
+        <Stepper label={'Durasi minimum'} unit={'menit'} step={5} value={cfg.minMin} onChange={(minMin) => onCfg({ ...cfg, minMin })} />
+        <Stepper label={'Ukuran minimum'} unit={'MB'} step={50} value={cfg.minMb} onChange={(minMb) => onCfg({ ...cfg, minMb })} />
+        <div className={styles['summary']}>
+            {total - hidden} video tampil, {hidden} disembunyikan dari {total} file.
+            <br />
+            File di bawah 20 MB tidak pernah dipindai. Durasi yang tidak terbaca hanya dinilai dari ukuran.
+        </div>
+        <div className={styles['actions']}>
+            {access ?
+                <button className={`${styles['button']} ${styles['primary']}`} disabled={scanning} onClick={onScan}>{scanning ? 'Memindai…' : 'Pindai ulang'}</button>
+                :
+                <button className={`${styles['button']} ${styles['primary']}`} onClick={onAccess}>Beri akses semua file</button>
+            }
+            <button className={styles['button']} onClick={onRefreshCovers}>Muat ulang cover</button>
+            <button className={styles['button']} onClick={() => onCfg(DEFAULT_CFG)}>Reset batas</button>
+        </div>
+    </div>
+);
+
 const OfflineView = () => {
+    const profile = useProfile();
+    const addons = useMemo<AddonRef[]>(
+        () => (profile.addons || []).map((a: any) => ({ transportUrl: a.transportUrl, manifest: a.manifest })),
+        [profile.addons]
+    );
     const [files, setFiles] = useState<any[]>(loadCachedFiles);
     const [access, setAccess] = useState<boolean>(() => { try { return !!native()?.offlineAccess(); } catch (_) { return false; } });
     const [scanning, setScanning] = useState(false);
     const [error, setError] = useState('');
     const [metas, setMetas] = useState<Record<string, Meta | undefined>>({});
+    const [metaRound, setMetaRound] = useState(0);
     const [openKey, setOpenKey] = useState<string | null>(null);
+    const [view, setView] = useState<'movie' | 'series'>('movie');
+    const [panel, setPanel] = useState(false);
+    const [cfg, setCfg] = useState<Cfg>(readCfg);
     const progress = usePositions();
+
+    const changeCfg = useCallback((next: Cfg) => { setCfg(next); saveCfg(next); }, []);
 
     const scan = useCallback(() => {
         if (!native()?.offlineScan) return;
         setScanning(true);
         setError('');
-        try { native().offlineScan(MIN_MB); } catch (e: any) { setScanning(false); setError(String(e?.message || e)); }
+        try { native().offlineScan(); } catch (e: any) { setScanning(false); setError(String(e?.message || e)); }
     }, []);
 
     useEffect(() => {
@@ -116,6 +193,7 @@ const OfflineView = () => {
         return () => window.removeEventListener('offlinescan', onScan);
     }, []);
 
+    // Tiap tab dibuka: pindai inkremental (hanya file baru yang dihitung ulang di sisi native; daftar lama langsung tampil dari cache).
     useEffect(() => {
         if (access) scan();
     }, [access, scan]);
@@ -133,11 +211,20 @@ const OfflineView = () => {
         };
     }, []);
 
+    const visible = useMemo(() => files.filter((f) => passesCfg(f, cfg)), [files, cfg]);
     const entries = useMemo(() => {
-        const list = groupFiles(files);
+        const list = groupFiles(visible);
         const last = (entry: Entry) => Math.max(0, ...entry.files.map((f) => progress[f.path]?.at ?? 0));
         return list.sort((a, b) => (last(b) - last(a)) || a.title.localeCompare(b.title));
-    }, [files, progress]);
+    }, [visible, progress]);
+    const movies = useMemo(() => entries.filter((e) => e.kind === 'movie'), [entries]);
+    const series = useMemo(() => entries.filter((e) => e.kind === 'series'), [entries]);
+    const list = view === 'movie' ? movies : series;
+
+    // Cover & info: dicari sekali lewat add-on terpasang lalu disimpan; judul yang sudah ada tidak dicari ulang.
+    useEffect(() => {
+        syncAddonSignature(addons);
+    }, [addons]);
 
     useEffect(() => {
         let cancelled = false;
@@ -147,69 +234,106 @@ const OfflineView = () => {
                 const entry = queue.shift();
                 if (!entry) return;
                 const known = cachedMeta(entry.key);
-                const meta = known && (known.id !== null || Date.now() - known.at < 3 * 24 * 3600 * 1000) ? known : await lookupMeta(entry);
+                const meta = known && (known.id !== null || Date.now() - known.at < 3 * 24 * 3600 * 1000) ? known : await lookupMeta(entry, addons);
                 if (!cancelled) setMetas((current) => ({ ...current, [entry.key]: meta }));
             }
         };
         const workers = [next(), next(), next()];
         return () => { cancelled = true; void workers; };
-    }, [entries]);
+    }, [entries, addons, metaRound]);
+
+    const refreshCovers = useCallback(() => {
+        clearMetas();
+        setMetas({});
+        setMetaRound((n) => n + 1);
+    }, []);
 
     const opened = openKey ? entries.find((entry) => entry.key === openKey) ?? null : null;
     useEffect(() => {
-        if (!opened) return;
-        const close = () => { (window as any).__extClose = null; setOpenKey(null); };
+        if (!opened && !panel) return;
+        const close = () => {
+            (window as any).__extClose = null;
+            if (opened) setOpenKey(null); else setPanel(false);
+        };
         (window as any).__extClose = close;
         return () => { if ((window as any).__extClose === close) (window as any).__extClose = null; };
-    }, [opened]);
+    }, [opened, panel]);
 
     if (!native()) {
-        return <div className={styles['notice']}>Tab Offline hanya tersedia di aplikasi Android.</div>;
+        return <div className={styles['notice']}>Pustaka lokal hanya tersedia di aplikasi Android.</div>;
     }
+
+    const requestAccess = () => { try { native().offlineRequest(); } catch (_) { setError('Gagal membuka pengaturan izin'); } };
 
     return (
         <div className={styles['offline']}>
-            <div className={styles['bar']}>
-                <div className={styles['status']}>
-                    {scanning ? 'Memindai penyimpanan…' : `${entries.length} judul • video ${MIN_MB} MB ke atas`}
-                    {error ? ` • ${error}` : ''}
-                </div>
-                {access ? <button className={styles['button']} onClick={scan}>Pindai ulang</button> : null}
+            <div className={styles['top']}>
+                <SegmentedControl
+                    className={styles['tabs']}
+                    options={[
+                        { value: 'movie', label: 'Movie', count: movies.length },
+                        { value: 'series', label: 'Series', count: series.length },
+                    ]}
+                    value={view}
+                    ariaLabel={'Pustaka lokal'}
+                    stretch={true}
+                    onSelect={(value: string) => { setView(value === 'series' ? 'series' : 'movie'); setPanel(false); }}
+                />
+                <button className={`${styles['gear']} ${panel ? styles['on'] : ''}`} aria-label={'Kontrol pustaka'} onClick={() => setPanel((p) => !p)}>
+                    <Icon className={styles['icon']} name={'settings'} />
+                </button>
             </div>
+            {scanning || error ? <div className={styles['status']}>{scanning ? 'Memindai penyimpanan…' : ''}{error ? ` ${error}` : ''}</div> : null}
             {
-                !access ?
-                    <div className={styles['notice']}>
-                        Untuk menampilkan video yang ada di HP, app perlu akses ke semua file.
-                        <br /><br />
-                        <button className={styles['button']} onClick={() => { try { native().offlineRequest(); } catch (_) { setError('Gagal membuka pengaturan izin'); } }}>
-                            Beri akses semua file
-                        </button>
-                    </div>
+                panel ?
+                    <ControlPanel
+                        cfg={cfg}
+                        total={files.length}
+                        hidden={files.length - visible.length}
+                        access={access}
+                        scanning={scanning}
+                        onCfg={changeCfg}
+                        onScan={scan}
+                        onAccess={requestAccess}
+                        onRefreshCovers={refreshCovers}
+                    />
                     :
-                    entries.length === 0 && !scanning ?
-                        <div className={styles['notice']}>Tidak ada video ditemukan.</div>
-                        :
-                        <div className={styles['grid']}>
-                            {entries.map((entry) => {
-                                const meta = metas[entry.key];
-                                const name = meta && meta.id ? meta.name : entry.title;
-                                const poster = meta && meta.id ? meta.poster : null;
-                                const latest = entry.files
-                                    .filter((f) => progress[f.path]?.at)
-                                    .sort((a, b) => (progress[b.path]?.at ?? 0) - (progress[a.path]?.at ?? 0))[0];
-                                return (
-                                    <button key={entry.key} className={styles['card']} onClick={() => setOpenKey(entry.key)}>
-                                        <div className={styles['poster']}>
-                                            {poster ? <img src={poster} alt={''} loading={'lazy'} /> : <div className={styles['fallback']}>{name}</div>}
-                                            {entry.kind === 'series' ? <div className={styles['badge']}>{entry.files.length} eps</div> : null}
-                                            <Bar ratio={latest ? progressRatio(progress[latest.path]) : 0} />
-                                        </div>
-                                        <div className={styles['name']}>{name}</div>
-                                        <div className={styles['sub']}>{entry.year ?? (meta && meta.id ? meta.year : '') ?? ''}</div>
-                                    </button>
-                                );
-                            })}
+                    !access ?
+                        <div className={styles['notice']}>
+                            Untuk menampilkan video yang ada di HP, app perlu akses ke semua file.
+                            <br /><br />
+                            <button className={`${styles['button']} ${styles['primary']}`} onClick={requestAccess}>Beri akses semua file</button>
                         </div>
+                        :
+                        list.length === 0 && !scanning ?
+                            <div className={styles['notice']}>
+                                {files.length > 0 && visible.length === 0 ?
+                                    'Semua video tersembunyi oleh batas menit/ukuran. Ubah di ikon gear.'
+                                    :
+                                    view === 'movie' ? 'Tidak ada film ditemukan.' : 'Tidak ada serial ditemukan.'}
+                            </div>
+                            :
+                            <div className={`${libraryStyles['meta-items-container']} animation-fade-in`}>
+                                {list.map((entry) => {
+                                    const meta = metas[entry.key];
+                                    const name = meta && meta.id ? meta.name : entry.title;
+                                    const poster = meta && meta.id ? meta.poster : null;
+                                    const latest = entry.files
+                                        .filter((f) => progress[f.path]?.at)
+                                        .sort((a, b) => (progress[b.path]?.at ?? 0) - (progress[a.path]?.at ?? 0))[0];
+                                    return (
+                                        <MetaItem
+                                            key={entry.key}
+                                            type={entry.kind}
+                                            name={name}
+                                            poster={poster || undefined}
+                                            posterShape={'poster'}
+                                            progress={latest ? Math.round(progressRatio(progress[latest.path]) * 100) : 0}
+                                            onClick={() => setOpenKey(entry.key)}
+                                        />
+                                    );
+                                })}
+                            </div>
             }
             {opened ? <Detail entry={opened} meta={metas[opened.key]} progress={progress} onClose={() => setOpenKey(null)} /> : null}
         </div>

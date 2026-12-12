@@ -1,9 +1,12 @@
+import { normalize } from './parse';
 import type { Entry } from './parse';
 
-// Penyimpanan lokal tab Offline: daftar file hasil scan, cover (Cinemeta), progres tonton.
+// Penyimpanan lokal pustaka: daftar file hasil scan, cover/metadata (sekali cari lalu disimpan), progres tonton, dan pengaturan kontrol.
 const FILES_KEY = 'v3OfflineFiles';
-const META_KEY = 'v3OfflineMeta';
+const META_KEY = 'v3OfflineMeta2';
+const SIG_KEY = 'v3OfflineMetaSig';
 const PROG_KEY = 'v3OfflineProg';
+const CFG_KEY = 'v3OfflineCfg';
 const PROG_EVENT = 'v3offlineprog';
 
 const read = <T>(key: string, fallback: T): T => {
@@ -22,35 +25,144 @@ const write = (key: string, value: unknown) => {
 export const loadCachedFiles = () => read<any[]>(FILES_KEY, []);
 export const saveCachedFiles = (files: any[]) => write(FILES_KEY, files);
 
+// ---- Pengaturan kontrol (bekas tab Undefined): file di bawah batas ini tidak ditampilkan di tab Movie / Series ----
+export type Cfg = { minMin: number, minMb: number };
+export const DEFAULT_CFG: Cfg = { minMin: 20, minMb: 200 };
+
+export const readCfg = (): Cfg => {
+    const saved = read<Partial<Cfg>>(CFG_KEY, {});
+    return {
+        minMin: Number.isFinite(saved.minMin) && (saved.minMin as number) >= 0 ? (saved.minMin as number) : DEFAULT_CFG.minMin,
+        minMb: Number.isFinite(saved.minMb) && (saved.minMb as number) >= 0 ? (saved.minMb as number) : DEFAULT_CFG.minMb,
+    };
+};
+export const saveCfg = (cfg: Cfg) => write(CFG_KEY, cfg);
+
+// Durasi 0 / kosong = tidak diketahui; file seperti itu hanya dinilai dari ukurannya agar tidak salah sembunyi.
+export const passesCfg = (file: { size: number, dur?: number }, cfg: Cfg): boolean => {
+    if (file.size < cfg.minMb * 1048576) return false;
+    if (file.dur && file.dur > 0 && file.dur < cfg.minMin * 60000) return false;
+    return true;
+};
+
+// ---- Metadata dari add-on yang terpasang di Stremio (bukan daftar sendiri) ----
 export type Meta = { id: string, name: string, poster: string | null, year: string | null, at: number } | { id: null, at: number };
+export type AddonRef = { transportUrl: string, manifest: any };
 
 const RETRY_MS = 3 * 24 * 3600 * 1000;
 let metas = read<Record<string, Meta>>(META_KEY, {});
 
 export const cachedMeta = (key: string): Meta | undefined => metas[key];
 
-const cinemeta = (path: string) => fetch(`https://v3-cinemeta.strem.io/${path}.json`).then((r) => r.json());
+export const clearMetas = () => {
+    metas = {};
+    write(META_KEY, metas);
+};
 
-export const lookupMeta = async (entry: Entry): Promise<Meta> => {
+// Kalau set add-on berubah, hasil "tidak ketemu" dicoba ulang (yang sudah ketemu tetap dipakai).
+export const syncAddonSignature = (addons: AddonRef[]) => {
+    const sig = addons.map((a) => a.transportUrl).sort().join('|');
+    let old = '';
+    try { old = localStorage.getItem(SIG_KEY) || ''; } catch (_) { /* abaikan */ }
+    if (sig === old) return;
+    try { localStorage.setItem(SIG_KEY, sig); } catch (_) { /* abaikan */ }
+    const kept: Record<string, Meta> = {};
+    for (const [key, value] of Object.entries(metas)) if (value.id !== null) kept[key] = value;
+    metas = kept;
+    write(META_KEY, metas);
+};
+
+const json = async (url: string) => {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 12000);
+    try {
+        const res = await fetch(url, { signal: ctl.signal });
+        if (!res.ok) throw new Error(String(res.status));
+        return await res.json();
+    } finally {
+        clearTimeout(timer);
+    }
+};
+
+const baseOf = (addon: AddonRef) => addon.transportUrl.replace(/\/manifest\.json.*$/, '');
+const canSearch = (c: any) => (c.extra || []).some((e: any) => e.name === 'search') || (c.extraSupported || []).includes('search');
+const needsExtra = (c: any) => (c.extra || []).some((e: any) => e.isRequired) || (c.extraRequired || []).length > 0;
+
+const score = (a: string, b: string): number => {
+    const grams = (t: string) => {
+        const n = normalize(t);
+        return new Set(Array.from(n).slice(1).map((c, i) => n[i] + c));
+    };
+    const x = grams(a);
+    const y = grams(b);
+    let n = 0;
+    x.forEach((v) => { if (y.has(v)) n++; });
+    return (2 * n) / (x.size + y.size || 1);
+};
+
+const rank = (entry: Entry, m: any) => score(entry.title, m.name || '') + (entry.year && String(m.releaseInfo || m.year || '').startsWith(entry.year) ? 0.25 : 0);
+
+// Katalog tanpa pencarian (mis. katalog Netflix): unduh 3 halaman sekali per sesi lalu cocokkan di HP.
+const catalogCache = new Map<string, Promise<any[]>>();
+const catalogIndex = (addon: AddonRef, type: string): Promise<any[]> => {
+    const cacheKey = addon.transportUrl + type;
+    let hit = catalogCache.get(cacheKey);
+    if (!hit) {
+        const cats = (addon.manifest?.catalogs || []).filter((c: any) => c.type === type && !canSearch(c) && !needsExtra(c));
+        hit = Promise.all(cats.map(async (c: any) => {
+            let all: any[] = [];
+            for (let page = 0; page < 3; page++) {
+                const skip = all.length ? `/skip=${all.length}` : '';
+                const res = await json(`${baseOf(addon)}/catalog/${type}/${encodeURIComponent(c.id)}${skip}.json`).catch(() => ({}));
+                const list: any[] = res.metas || [];
+                all = all.concat(list);
+                if (list.length < 20) break;
+            }
+            return all;
+        })).then((x) => x.flat());
+        catalogCache.set(cacheKey, hit);
+    }
+    return hit;
+};
+
+const FALLBACK: AddonRef = { transportUrl: 'https://v3-cinemeta.strem.io/manifest.json', manifest: { catalogs: [{ type: 'movie', id: 'top', extra: [{ name: 'search' }] }, { type: 'series', id: 'top', extra: [{ name: 'search' }] }] } };
+
+export const lookupMeta = async (entry: Entry, installed: AddonRef[]): Promise<Meta> => {
     const known = metas[entry.key];
     if (known && (known.id !== null || Date.now() - known.at < RETRY_MS)) return known;
-    let result: Meta = { id: null, at: Date.now() };
-    try {
-        const type = entry.kind === 'series' ? 'series' : 'movie';
-        const list = (await cinemeta(`catalog/${type}/top/search=${encodeURIComponent(entry.title)}`)).metas || [];
-        const byYear = entry.year ? list.find((m: any) => String(m.releaseInfo || m.year || '').startsWith(entry.year as string)) : null;
-        const hit = byYear || list[0];
-        if (hit) {
-            result = { id: hit.id, name: hit.name, poster: hit.poster || null, year: String(hit.releaseInfo || hit.year || '') || null, at: Date.now() };
+    const type = entry.kind === 'series' ? 'series' : 'movie';
+    const addons = installed.length ? installed : [FALLBACK];
+    let best: any = null;
+    let bestScore = 0.6;
+    let failed = false;
+    for (const addon of addons) {
+        const cats = (addon.manifest?.catalogs || []).filter((c: any) => c.type === type);
+        if (!cats.length) continue;
+        let list: any[] = [];
+        try { list = await catalogIndex(addon, type); } catch (_) { failed = true; }
+        for (const c of cats.filter(canSearch)) {
+            try {
+                const res = await json(`${baseOf(addon)}/catalog/${type}/${encodeURIComponent(c.id)}/search=${encodeURIComponent(entry.title)}.json`);
+                list = list.concat(res.metas || []);
+            } catch (_) { failed = true; }
         }
-    } catch (_) {
-        return { id: null, at: 0 };
+        for (const m of list) {
+            const s = rank(entry, m);
+            if (s > bestScore) { best = m; bestScore = s; }
+        }
+        if (best && bestScore >= 1) break;
     }
+    // Semua add-on gagal dijangkau (offline): jangan simpan sebagai "tidak ketemu".
+    if (!best && failed) return { id: null, at: 0 };
+    const result: Meta = best
+        ? { id: best.id, name: best.name, poster: best.poster || null, year: String(best.releaseInfo || best.year || '') || null, at: Date.now() }
+        : { id: null, at: Date.now() };
     metas = { ...metas, [entry.key]: result };
     write(META_KEY, metas);
     return result;
 };
 
+// ---- Progres tonton ----
 export type Progress = { pos?: number, dur?: number, at?: number };
 
 export const readProgress = (): Record<string, Progress> => read<Record<string, Progress>>(PROG_KEY, {});

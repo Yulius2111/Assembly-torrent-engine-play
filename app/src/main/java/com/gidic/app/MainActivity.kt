@@ -184,9 +184,9 @@ fun KataKlikApp(activity: MainActivity) {
 
     // ---------- Navigasi: Home -> Player (landscape) ----------
     var fileAccess by remember { mutableStateOf(Library.hasFileAccess(ctx)) }
-    var showVocab by remember { mutableStateOf(initScreen == "vocab") }
     // Dibuka dari UI Stremio: layar engine tertentu (server / downloads / settings / vocab) atau permintaan putar (from_ui).
     val initScreen = remember { activity.intent?.getStringExtra("screen") }
+    var showVocab by remember { mutableStateOf(initScreen == "vocab") }
     var hubMode by remember { mutableStateOf(initScreen != null) }
     var fromUi by remember { mutableStateOf(activity.intent?.getBooleanExtra("from_ui", false) == true) }
     var hint by remember { mutableStateOf(hintFrom(activity.intent)) }
