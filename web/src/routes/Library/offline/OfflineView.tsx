@@ -7,10 +7,10 @@ import libraryStyles from '../styles.less';
 import { groupFiles } from './parse';
 import type { Entry, ParsedFile } from './parse';
 import {
-    DEFAULT_CFG, PROGRESS_EVENT, cachedMeta, clearMetas, loadCachedFiles, lookupMeta, passesCfg, playFile, progressRatio,
+    DEFAULT_CFG, PROGRESS_EVENT, cachedMeta, clearMetas, fetchFullMeta, loadCachedFiles, lookupMeta, passesCfg, playFile, progressRatio,
     readCfg, readProgress, saveCachedFiles, saveCfg, syncAddonSignature,
 } from './store';
-import type { AddonRef, Cfg, Meta, Progress } from './store';
+import type { AddonRef, Cfg, FullMeta, Meta, Progress } from './store';
 import styles from './Offline.less';
 
 // Pustaka lokal: tab Movie / Series memakai komponen asli Stremio. Batas menit/MB (bekas tab Undefined) ada di panel kontrol (ikon gear).
@@ -44,9 +44,9 @@ const Bar = ({ ratio }: { ratio: number }) => (
     ratio > 0 ? <div className={styles['progress']}><div className={styles['fill']} style={{ width: `${Math.round(ratio * 100)}%` }} /></div> : null
 );
 
-const FileRow = ({ file, title, label, progress }: { file: ParsedFile, title: string, label: string, progress: Progress | undefined }) => (
+const FileRow = ({ file, title, label, thumb, progress }: { file: ParsedFile, title: string, label: string, thumb?: string, progress: Progress | undefined }) => (
     <button className={styles['file']} onClick={() => playFile(file, title)}>
-        <div className={styles['play']}>▶</div>
+        {thumb ? <img className={styles['thumb']} src={thumb} alt={''} /> : <div className={styles['play']}>▶</div>}
         <div>
             <div className={styles['file-name']}>{label}</div>
             <div className={styles['file-dir']}>{file.dir}</div>
@@ -56,28 +56,79 @@ const FileRow = ({ file, title, label, progress }: { file: ParsedFile, title: st
     </button>
 );
 
-const Detail = ({ entry, meta, progress, onClose }: { entry: Entry, meta: Meta | undefined, progress: Record<string, Progress>, onClose: () => void }) => {
-    const name = meta && meta.id ? meta.name : entry.title;
-    const poster = meta && meta.id ? meta.poster : null;
+const Detail = ({ entry, meta, addons, progress, onClose }: { entry: Entry, meta: Meta | undefined, addons: AddonRef[], progress: Record<string, Progress>, onClose: () => void }) => {
+    const [full, setFull] = useState<FullMeta | null>(null);
+    const [more, setMore] = useState(false);
+    useEffect(() => {
+        let cancelled = false;
+        if (meta && meta.id) fetchFullMeta(meta.id, entry.kind, addons).then((f) => { if (!cancelled) setFull(f); });
+        return () => { cancelled = true; };
+    }, [meta && meta.id, entry.kind]);
+
+    const name = full?.name || (meta && meta.id ? meta.name : entry.title);
+    const poster = full?.poster || (meta && meta.id ? meta.poster : null);
     const seasons = useMemo(() => Array.from(new Set(entry.files.map((f) => f.season ?? 0))).sort((a, b) => a - b), [entry]);
-    const lastSeason = useMemo(() => {
-        const watched = entry.files.filter((f) => progress[f.path]?.at).sort((a, b) => (progress[b.path]?.at ?? 0) - (progress[a.path]?.at ?? 0))[0];
-        return watched?.season ?? seasons[0];
-    }, [entry, progress, seasons]);
-    const [season, setSeason] = useState<number>(lastSeason ?? 0);
+    const lastWatched = useMemo(
+        () => entry.files.filter((f) => progress[f.path]?.at).sort((a, b) => (progress[b.path]?.at ?? 0) - (progress[a.path]?.at ?? 0))[0],
+        [entry, progress]
+    );
+    const [season, setSeason] = useState<number>(lastWatched?.season ?? seasons[0] ?? 0);
     const files = entry.kind === 'series' ? entry.files.filter((f) => (f.season ?? 0) === season) : entry.files;
+    const titleOf = (file: ParsedFile) => (entry.kind === 'series' ? `${name} S${pad(file.season)}E${pad(file.episode)}` : name);
+    const playTarget = lastWatched || files[0] || entry.files[0];
+    const year = entry.year ?? (full?.releaseInfo ? full.releaseInfo.slice(0, 4) : (meta && meta.id ? meta.year : null));
+    const video = (file: ParsedFile) => full?.videos.find((v: any) => v.season === file.season && (v.episode ?? v.number) === file.episode);
+    const imdbUrl = full?.imdbId ? `https://www.imdb.com/title/${full.imdbId}/` : null;
+    const description = full?.description || '';
 
     return (
         <div className={styles['detail']}>
-            <button className={styles['back']} onClick={onClose}>← Kembali</button>
-            <div className={styles['head']}>
-                {poster ? <img className={styles['cover']} src={poster} alt={''} /> : null}
-                <div>
-                    <div className={styles['title']}>{name}</div>
-                    <div className={styles['meta']}>
-                        {[entry.year ?? (meta && meta.id ? meta.year : null), entry.kind === 'series' ? `${entry.files.length} episode` : null].filter(Boolean).join(' • ')}
-                    </div>
+            <div className={styles['hero']} style={full?.background || poster ? { backgroundImage: `url(${full?.background || poster})` } : undefined}>
+                <div className={styles['hero-fade']} />
+                <button className={styles['hero-back']} aria-label={'Kembali'} onClick={onClose}>
+                    <Icon className={styles['hero-back-icon']} name={'chevron-back'} />
+                </button>
+            </div>
+            <div className={styles['info']}>
+                {full?.logo ? <img className={styles['logo']} src={full.logo} alt={name} /> : <div className={styles['big-title']}>{name}</div>}
+                <div className={styles['facts']}>
+                    {year ? <span>{year}</span> : null}
+                    {full?.runtime ? <span>{full.runtime}</span> : null}
+                    {entry.kind === 'series' ? <span>{entry.files.length} episode</span> : null}
+                    {full?.imdbRating ?
+                        imdbUrl ?
+                            <a className={styles['rating']} href={imdbUrl} target={'_blank'} rel={'noreferrer'}>{full.imdbRating}<b className={styles['imdb']}>IMDb</b></a>
+                            :
+                            <span className={styles['rating']}>{full.imdbRating}<b className={styles['imdb']}>IMDb</b></span>
+                        :
+                        null}
                 </div>
+                {description ?
+                    <div>
+                        <div className={`${styles['desc']} ${more ? styles['open'] : ''}`}>{description}</div>
+                        {description.length > 140 ? <button className={styles['more']} onClick={() => setMore((m) => !m)}>{more ? 'Show Less' : 'Show More'}</button> : null}
+                    </div>
+                    : null}
+                <div className={styles['buttons']}>
+                    {full?.trailer ?
+                        <a className={styles['pill']} href={full.trailer} target={'_blank'} rel={'noreferrer'}>
+                            <Icon className={styles['pill-icon']} name={'trailer'} />Trailer
+                        </a>
+                        :
+                        null}
+                    {playTarget ?
+                        <button className={`${styles['pill']} ${styles['pill-play']}`} onClick={() => playFile(playTarget, titleOf(playTarget))}>
+                            <Icon className={styles['pill-icon']} name={'play'} />
+                            {entry.kind === 'series' ? `Play S${pad(playTarget.season)} E${pad(playTarget.episode)}` : 'Play'}
+                        </button>
+                        :
+                        null}
+                </div>
+                {full?.genres?.length ?
+                    <div className={styles['chips']}>{full.genres.slice(0, 5).map((g) => <span key={g} className={styles['tag']}>{g}</span>)}</div>
+                    :
+                    null}
+                {full?.cast?.length ? <div className={styles['cast']}>{full.cast.slice(0, 5).join(' • ')}</div> : null}
             </div>
             {
                 entry.kind === 'series' ?
@@ -91,15 +142,19 @@ const Detail = ({ entry, meta, progress, onClose }: { entry: Entry, meta: Meta |
                     :
                     null
             }
-            {files.map((file) => (
-                <FileRow
-                    key={file.path}
-                    file={file}
-                    title={entry.kind === 'series' ? `${name} S${pad(file.season)}E${pad(file.episode)}` : name}
-                    label={entry.kind === 'series' ? `E${pad(file.episode)} · ${file.name}` : file.name}
-                    progress={progress[file.path]}
-                />
-            ))}
+            {files.map((file) => {
+                const v = entry.kind === 'series' ? video(file) : null;
+                return (
+                    <FileRow
+                        key={file.path}
+                        file={file}
+                        title={titleOf(file)}
+                        label={entry.kind === 'series' ? `E${pad(file.episode)} · ${v ? (v.name || v.title) : file.name}` : file.name}
+                        thumb={v?.thumbnail}
+                        progress={progress[file.path]}
+                    />
+                );
+            })}
         </div>
     );
 };
@@ -137,7 +192,11 @@ type PanelProps = {
     onAddFolder: () => void,
     onRemoveFolder: (path: string) => void,
 };
-const ControlPanel = ({ cfg, total, hidden, access, scanning, folders, onCfg, onScan, onAccess, onRefreshCovers, onAddFolder, onRemoveFolder }: PanelProps) => (
+const ControlPanel = ({ cfg, total, hidden, access, scanning, folders, onCfg, onScan, onAccess, onRefreshCovers, onAddFolder, onRemoveFolder }: PanelProps) => {
+    const [open, setOpen] = useState(false);   // daftar folder: default tersembunyi
+    const builtin = folders.filter((f) => f.builtin);
+    const custom = folders.filter((f) => !f.builtin);
+    return (
     <div className={styles['panel']}>
         <div className={styles['panel-title']}>Kontrol pustaka</div>
         <div className={styles['panel-hint']}>
@@ -150,20 +209,29 @@ const ControlPanel = ({ cfg, total, hidden, access, scanning, folders, onCfg, on
             <br />
             File di bawah 20 MB tidak pernah dipindai. Durasi yang tidak terbaca hanya dinilai dari ukuran.
         </div>
-        <div className={styles['panel-title']}>Folder yang dipindai</div>
-        <div className={styles['panel-hint']}>
-            Folder film &amp; unduhan umum dipindai otomatis ({folders.filter((f) => f.builtin).length} folder ditemukan di HP ini). Tambahkan folder lain dengan tombol Add.
-        </div>
-        {folders.filter((f) => !f.builtin).map((f) => (
-            <div key={f.path} className={styles['folder']}>
-                <div className={styles['folder-path']}>{shortPath(f.path)}{f.exists ? '' : ' (tidak ada)'}</div>
-                <button className={styles['button']} onClick={() => onRemoveFolder(f.path)}>Hapus</button>
+        <button className={styles['chead']} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+            <span>Folder yang dipindai ({builtin.length} bawaan + {custom.length} tambahan)</span>
+            <span className={styles['chead-toggle']}>{open ? 'Sembunyikan ▴' : 'Tampilkan ▾'}</span>
+        </button>
+        {open ?
+            <div className={styles['fbox']}>
+                <div className={styles['panel-hint']}>
+                    Folder bawaan bersifat permanen: tidak terhapus dan tidak tertimpa saat kamu menambah folder. Folder tambahan dipindai bersama folder bawaan.
+                </div>
+                <div className={styles['fsub']}>Bawaan (permanen)</div>
+                {builtin.length ? builtin.map((f) => (
+                    <div key={f.path} className={styles['frow']}><div className={styles['fpath']}>{shortPath(f.path)}</div><span className={styles['perm']}>permanen</span></div>
+                )) : <div className={styles['fpath']}>Tidak ada folder bawaan yang ditemukan di HP ini.</div>}
+                <div className={styles['fsub']}>Tambahan</div>
+                {custom.length ? custom.map((f) => (
+                    <div key={f.path} className={styles['frow']}>
+                        <div className={styles['fpath']}>{shortPath(f.path)}{f.exists ? '' : ' (tidak ada)'}</div>
+                        <button className={styles['button']} onClick={() => onRemoveFolder(f.path)}>Hapus</button>
+                    </div>
+                )) : <div className={styles['fpath']}>Belum ada.</div>}
             </div>
-        ))}
-        <details className={styles['folder-default']}>
-            <summary>Lihat folder default</summary>
-            {folders.filter((f) => f.builtin).map((f) => <div key={f.path} className={styles['folder-path']}>{shortPath(f.path)}</div>)}
-        </details>
+            :
+            null}
         <div className={styles['actions']}>
             <button className={styles['button']} onClick={onAddFolder}>+ Add folder</button>
         </div>
@@ -178,6 +246,7 @@ const ControlPanel = ({ cfg, total, hidden, access, scanning, folders, onCfg, on
         </div>
     </div>
 );
+};
 
 const OfflineView = () => {
     const profile = useProfile();
@@ -396,7 +465,7 @@ const OfflineView = () => {
                                 })}
                             </div>
             }
-            {opened ? <Detail entry={opened} meta={metas[opened.key]} progress={progress} onClose={() => setOpenKey(null)} /> : null}
+            {opened ? <Detail entry={opened} meta={metas[opened.key]} addons={addons} progress={progress} onClose={() => setOpenKey(null)} /> : null}
         </div>
     );
 };

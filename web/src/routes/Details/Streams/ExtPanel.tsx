@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import SwipeSave from 'stremio/components/SwipeSave';
-import { addUnduhan, useUnduhan } from 'stremio/common/unduhan';
+import { addUnduhan, useSavedIds } from 'stremio/common/unduhan';
 
 const native = () => (window as any).StremioNative;
 const chip = (on: boolean) => ({ padding: '0.6rem 1.2rem', borderRadius: '2rem', color: '#fff', background: on ? '#2563eb' : 'rgba(255,255,255,0.1)' });
@@ -23,7 +23,7 @@ const ExtPanel = ({ serie, onCount }: { serie: boolean, onCount: (counts: number
     const [rows, setRows] = useState<any[]>([]);
     const [web, setWeb] = useState(false);
     const saving = React.useRef<{ name: string, info: string } | null>(null);
-    const unduhan = useUnduhan();
+    const savedIds = useSavedIds();
     const showWeb = (on: boolean) => { setWeb(on); native().extWeb(on); };
 
     useEffect(() => {
@@ -60,7 +60,7 @@ const ExtPanel = ({ serie, onCount }: { serie: boolean, onCount: (counts: number
             </div>
             {status ? <div role={'status'} style={{ padding: '0.5rem 1rem', color: '#aaa' }}>{status}</div> : null}
             {rows.map((r, i) => !!r.pack === serie ?
-                <SwipeSave key={i} saved={unduhan.some((u) => u.source === 'ext' && u.description.split('\n')[0] === r.name)} onSave={() => { saving.current = { name: r.name, info: `👤 ${r.seeds} 💾 ${size(r.size)}` }; setStatus('Mengambil magnet untuk Unduhan...'); native().extPick(i); }}>
+                <SwipeSave key={i} saved={savedIds.has('n:' + r.name)} onSave={() => { saving.current = { name: r.name, info: `👤 ${r.seeds} 💾 ${size(r.size)}` }; setStatus('Mengambil magnet untuk Unduhan...'); native().extPick(i); }}>
                     <button style={row} onClick={() => { remember(titleKey, r.name); setLast(r.name); setStatus('Mengambil magnet...'); native().extPick(i); }}>
                         <b>Ext.to</b>{r.name === last ? <Last /> : null}<br />{r.name}<br /><small>👤 {r.seeds} 💾 {size(r.size)} ⚙️ {r.sub || r.cat}</small>
                     </button>

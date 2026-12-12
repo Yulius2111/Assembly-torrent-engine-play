@@ -78,6 +78,10 @@
     }
 
     .panel {
+        max-height: 68vh;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
         margin: 0 1.5rem;
         padding: 1.25rem;
         border-radius: 1rem;
@@ -157,7 +161,7 @@
     overflow-y: auto;
     background-color: var(--background-color-primary, #12111a);
     color: var(--foreground-color-primary);
-    padding: calc(var(--safe-area-inset-top, 0px) + 0.5rem) 0 2rem;
+    padding: 0 0 2.5rem;
 
     .back {
         display: block;
@@ -227,6 +231,14 @@
         text-align: left;
         background-color: var(--surface-background-color);
         color: var(--foreground-color-primary);
+
+        .thumb {
+            width: 7.5rem;
+            aspect-ratio: 16 / 9;
+            border-radius: 0.6rem;
+            object-fit: cover;
+            background-color: rgba(255, 255, 255, 0.08);
+        }
 
         .play {
             display: grid;
@@ -299,5 +311,215 @@
             padding: 0.15rem 0;
             overflow-wrap: anywhere;
         }
+    }
+}
+
+// ---- Halaman detail pustaka lokal (meniru halaman detail aplikasi utama) ----
+.detail {
+    .hero {
+        position: relative;
+        height: 46vh;
+        min-height: 16rem;
+        background-size: cover;
+        background-position: center top;
+        background-color: var(--surface-background-color);
+
+        .hero-fade {
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(to bottom, rgba(0, 0, 0, 0.35) 0%, rgba(0, 0, 0, 0) 30%, var(--background-color-primary, #12111a) 100%);
+        }
+
+        .hero-back {
+            position: absolute;
+            top: calc(var(--safe-area-inset-top, 0px) + 0.75rem);
+            left: 0.75rem;
+            display: grid;
+            place-items: center;
+            width: 2.75rem;
+            height: 2.75rem;
+            border-radius: 50%;
+            background-color: rgba(0, 0, 0, 0.35);
+            color: #fff;
+
+            .hero-back-icon {
+                width: 1.4rem;
+                height: 1.4rem;
+                fill: currentColor;
+            }
+        }
+    }
+
+    .info {
+        position: relative;
+        margin-top: -4.5rem;
+        padding: 0 1.5rem 0.5rem;
+        text-align: center;
+
+        .logo {
+            max-width: 75%;
+            max-height: 7rem;
+            object-fit: contain;
+        }
+
+        .big-title {
+            font-size: 1.8rem;
+            font-weight: 800;
+            line-height: 2.2rem;
+            overflow-wrap: anywhere;
+        }
+
+        .facts {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: center;
+            gap: 1.4rem;
+            margin-top: 1rem;
+            font-size: 1.05rem;
+
+            .rating {
+                display: inline-flex;
+                align-items: center;
+                gap: 0.5rem;
+                color: inherit;
+            }
+
+            .imdb {
+                padding: 0.1rem 0.45rem;
+                border-radius: 0.35rem;
+                background-color: #f5c518;
+                color: #000;
+                font-weight: 800;
+            }
+        }
+
+        .desc {
+            margin-top: 1rem;
+            line-height: 1.6rem;
+            color: var(--foreground-color-secondary);
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 3;
+            overflow: hidden;
+
+            &.open {
+                -webkit-line-clamp: unset;
+            }
+        }
+
+        .more {
+            margin-top: 0.5rem;
+            font-weight: 700;
+            color: var(--accent-background-color, #7b5bf5);
+        }
+
+        .buttons {
+            display: flex;
+            justify-content: center;
+            gap: 0.75rem;
+            margin-top: 1.25rem;
+
+            .pill {
+                display: inline-flex;
+                align-items: center;
+                gap: 0.6rem;
+                height: 3.25rem;
+                padding: 0 1.6rem;
+                border-radius: 2rem;
+                background-color: var(--surface-background-color);
+                color: var(--foreground-color-primary);
+                font-size: 1.05rem;
+                font-weight: 600;
+
+                .pill-icon {
+                    width: 1.4rem;
+                    height: 1.4rem;
+                    fill: currentColor;
+                }
+            }
+
+            .pill-play {
+                background-color: var(--accent-background-color, #7b5bf5);
+                color: #fff;
+            }
+        }
+
+        .chips {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 0.5rem;
+            margin-top: 1.1rem;
+
+            .tag {
+                padding: 0.4rem 0.9rem;
+                border-radius: 1.2rem;
+                font-size: 0.85rem;
+                background-color: var(--surface-background-color);
+            }
+        }
+
+        .cast {
+            margin-top: 0.9rem;
+            font-size: 0.8125rem;
+            color: var(--foreground-color-secondary);
+        }
+    }
+}
+
+// ---- Panel folder (bisa disembunyikan; default tersembunyi) ----
+.chead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    width: 100%;
+    padding: 0.5rem 0;
+    text-align: left;
+    font-size: 1.125rem;
+    font-weight: 700;
+    color: var(--foreground-color-primary);
+
+    .chead-toggle {
+        flex: none;
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: var(--accent-background-color, #7b5bf5);
+    }
+}
+
+.fbox {
+    margin: 0.25rem 0 1rem;
+
+    .fsub {
+        margin: 0.75rem 0 0.25rem;
+        font-size: 0.8125rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        color: var(--foreground-color-secondary);
+    }
+
+    .frow {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        margin: 0.3rem 0;
+    }
+
+    .fpath {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow-wrap: anywhere;
+        font-size: 0.875rem;
+    }
+
+    .perm {
+        flex: none;
+        padding: 0.15rem 0.6rem;
+        border-radius: 1rem;
+        font-size: 0.7rem;
+        background-color: rgba(34, 179, 101, 0.22);
+        color: #4ade80;
     }
 }

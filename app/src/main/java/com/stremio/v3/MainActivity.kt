@@ -75,6 +75,7 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        try { com.gidic.app.VlcHolder.warm(this) } catch (_: Throwable) {}   // LibVLC dihangatkan di latar sejak app dibuka
         WindowCompat.setDecorFitsSystemWindows(window, true)
         window.statusBarColor = Color.parseColor("#0C0B11")
         window.navigationBarColor = Color.parseColor("#0C0B11")

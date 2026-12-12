@@ -13,6 +13,7 @@ export type UnduhanItem = {
 
 const KEY = 'v3Unduhan';
 const EVENT = 'v3unduhan';
+const SAVED_KEY = 'v3UnduhanSaved';   // jejak permanen (tidak ikut terhapus saat item diambil Download Manager)
 
 const read = (): UnduhanItem[] => {
     try {
@@ -32,6 +33,24 @@ const write = (items: UnduhanItem[]) => {
     window.dispatchEvent(new Event(EVENT));
 };
 
+const readSaved = (): string[] => {
+    try {
+        const parsed = JSON.parse(localStorage.getItem(SAVED_KEY) || '[]');
+        return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+        return [];
+    }
+};
+
+const markSaved = (keys: string[]) => {
+    try {
+        const merged = Array.from(new Set([...keys, ...readSaved()])).slice(0, 1500);
+        localStorage.setItem(SAVED_KEY, JSON.stringify(merged));
+    } catch (_) {
+        // abaikan
+    }
+};
+
 export const magnetHash = (magnet: string): string => {
     const match = /xt=urn:btih:([^&]+)/i.exec(magnet);
     return match ? match[1].toLowerCase() : magnet;
@@ -43,6 +62,8 @@ export const addUnduhan = (item: Omit<UnduhanItem, 'id' | 'addedAt'>) => {
     const id = magnetHash(item.magnet) + (item.fileIdx !== undefined && item.fileIdx !== null ? ':' + item.fileIdx : '');
     const items = read().filter((existing) => existing.id !== id);
     items.unshift({ ...item, id, addedAt: Date.now() });
+    // Catat permanen: hash torrent, id (hash+file) dan nama baris Ext, supaya sorotan hijau tetap ada setelah item diproses.
+    markSaved([magnetHash(item.magnet), id, 'n:' + String(item.description || '').split('\n')[0]]);
     write(items);
 };
 
@@ -62,6 +83,21 @@ export const useUnduhan = (): UnduhanItem[] => {
         };
     }, []);
     return items;
+};
+
+// Himpunan penanda "sudah masuk Unduhan" (permanen); dipakai untuk sorotan hijau pada daftar stream.
+export const useSavedIds = (): Set<string> => {
+    const [saved, setSaved] = useState<Set<string>>(() => new Set(readSaved()));
+    useEffect(() => {
+        const update = () => setSaved(new Set(readSaved()));
+        window.addEventListener(EVENT, update);
+        window.addEventListener('storage', update);
+        return () => {
+            window.removeEventListener(EVENT, update);
+            window.removeEventListener('storage', update);
+        };
+    }, []);
+    return saved;
 };
 
 // Ambil magnet dari sebuah stream addon (deep link atau dirakit dari infoHash).

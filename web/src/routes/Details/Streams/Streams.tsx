@@ -20,7 +20,7 @@ import EpisodePicker from '../EpisodePicker';
 import OfflineNotice from './OfflineNotice';
 import SwipeSave from 'stremio/components/SwipeSave';
 import useToast from 'stremio/common/Toast/useToast';
-import { addUnduhan, magnetFromStream, magnetHash, useUnduhan } from 'stremio/common/unduhan';
+import { addUnduhan, magnetFromStream, magnetHash, useSavedIds } from 'stremio/common/unduhan';
 import Stream from './Stream';
 import ExtPanel from './ExtPanel';
 import useStreamsByAddon from './useStreamsByAddon';
@@ -48,8 +48,7 @@ type ReadyStreamsProps = {
 const ReadyStreams = ({ groups, showAddonName, playerType, downloadsEnabled, video, canMarkWatched }: ReadyStreamsProps) => {
     const streamingServer = useStreamingServer();
     const toast = useToast();
-    const unduhan = useUnduhan();
-    const savedIds = useMemo(() => new Set(unduhan.map((item) => item.id)), [unduhan]);
+    const savedIds = useSavedIds();
     const saveToUnduhan = (stream: Stream, addonName: string, magnet: string) => {
         addUnduhan({
             title: stream.name || addonName,

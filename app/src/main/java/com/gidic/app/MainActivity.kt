@@ -169,12 +169,12 @@ class MainActivity : ComponentActivity() {
 fun KataKlikApp(activity: MainActivity) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val libVLC = remember { LibVLC(ctx, arrayListOf("--no-spu")) }
+    val libVLC = remember { VlcHolder.get(ctx) }   // instance bersama, sudah dihangatkan
     val player = remember { MediaPlayer(libVLC) }
     val pfdRef = remember { arrayOfNulls<ParcelFileDescriptor>(1) }
     DisposableEffect(Unit) {
         onDispose {
-            try { player.stop(); player.detachViews(); player.release(); libVLC.release(); pfdRef[0]?.close() } catch (_: Exception) {}
+            try { player.stop(); player.detachViews(); player.release(); pfdRef[0]?.close() } catch (_: Exception) {}
         }
     }
 
@@ -229,6 +229,9 @@ fun KataKlikApp(activity: MainActivity) {
     var torrLink by remember { mutableStateOf("") }
     var reloadTick by remember { mutableIntStateOf(0) }
     val reloadHandled = remember { intArrayOf(0) }
+    val torrStart = remember { LongArray(1) }          // posisi awal video torrent yang sedang dibuka (untuk coba ulang)
+    val openRetries = remember { intArrayOf(0) }
+    var errTick by remember { mutableIntStateOf(0) }
     // true setelah video benar-benar main. Selama false: loading tiga titik tampil, seek bar/kontrol disembunyikan.
     var videoReady by remember { mutableStateOf(false) }
     // Layar player (hitam + loading + info) tampil langsung begitu magnet diterima - tanpa layar Home di belakangnya.
@@ -325,6 +328,7 @@ fun KataKlikApp(activity: MainActivity) {
         player.setEventListener { ev ->
             if (ev.type == MediaPlayer.Event.Playing) player.setSpuTrack(-1)   // subtitle bawaan VLC dimatikan; hanya SRT yang dipakai
             else if (ev.type == MediaPlayer.Event.EndReached) endTick++
+            else if (ev.type == MediaPlayer.Event.EncounteredError) errTick++
         }
         onDispose { player.setEventListener(null) }
     }
@@ -923,12 +927,24 @@ fun KataKlikApp(activity: MainActivity) {
         subDialog = true
     }
 
+    // Video torrent dibuka paralel dengan preload; bila VLC error sebelum data siap (mis. server masih mencari peer),
+    // buka ulang otomatis (maks 8x, jeda 1,5 dtk) selama video belum main.
+    LaunchedEffect(errTick) {
+        val v = current
+        if (errTick == 0 || v == null || v.torrFile == null || videoReady) return@LaunchedEffect
+        if (openRetries[0] >= 8) return@LaunchedEffect
+        openRetries[0]++
+        delay(1500)
+        if (current == v && !videoReady) openMedia(v.uri, torrStart[0], true)
+    }
+
     // Video dipilih -> player muncul. Untuk torrent: preload dulu. Lalu lanjut dari posisi terakhir dan muat subtitle.
     LaunchedEffect(current, reloadTick) {
         val v = current
         if (v != null) {
             while (!attached[0]) delay(16)
             val tf = v.torrFile
+            var opened = false
             if (tf != null) {
                 // Mode diganti saat memutar: TorrServer membuang torrent aktif, jadi tambah ulang lalu preload lagi.
                 if (reloadTick != reloadHandled[0]) {
@@ -953,6 +969,16 @@ fun KataKlikApp(activity: MainActivity) {
                 try {
                     val job = scope.launch(Dispatchers.IO) { TorrApi.preload(v.torrHash, tf) }
                     delay(300)
+                    // Mesin VLC sudah hangat: buka video SEKARANG, paralel dengan preload (tidak menunggu bar Buffer penuh).
+                    // Titik loading tetap tampil sampai video benar-benar main.
+                    run {
+                        val st = if (extStartMs > 0) extStartMs.also { extStartMs = 0L } else prefs.getLong("pos:${v.path}", 0L)
+                        torrStart[0] = if (st > 3000) st - 3000 else 0L
+                        openRetries[0] = 0
+                        openMedia(v.uri, torrStart[0], true)
+                        if (st > 3000) Toast.makeText(ctx, "Lanjut dari ${fmtTime(st)}", Toast.LENGTH_SHORT).show()
+                        opened = true
+                    }
                     val t0 = System.currentTimeMillis()
                     var sawPreload = false
                     var fails = 0
@@ -992,9 +1018,11 @@ fun KataKlikApp(activity: MainActivity) {
                     pickTorrSub(t.files, tf)?.let { extSubs = listOf(Uri.parse(TorrApi.streamUrl(v.torrHash, it))) }
                 }
             }
-            val start = if (extStartMs > 0) extStartMs.also { extStartMs = 0L } else prefs.getLong("pos:${v.path}", 0L)
-            openMedia(v.uri, if (start > 3000) start - 3000 else 0L, false)
-            if (start > 3000) Toast.makeText(ctx, "Lanjut dari ${fmtTime(start)}", Toast.LENGTH_SHORT).show()
+            if (!opened) {
+                val start = if (extStartMs > 0) extStartMs.also { extStartMs = 0L } else prefs.getLong("pos:${v.path}", 0L)
+                openMedia(v.uri, if (start > 3000) start - 3000 else 0L, false)
+                if (start > 3000) Toast.makeText(ctx, "Lanjut dari ${fmtTime(start)}", Toast.LENGTH_SHORT).show()
+            }
             loadSubsFor(v)
         }
     }

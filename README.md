@@ -18,3 +18,9 @@ Build: upload `Stremio-v1.zip` ke root repo (workflow `.github/workflows/blank.y
 - Logo kiri atas diganti logo **Unduhan** (SVG inline kecil). Ditekan = halaman Unduhan; tab Unduhan di Library dihapus.
 - Halaman Unduhan: progres Download Manager di paling atas (bar, MB, %, kecepatan, ETA), lalu antrean. Tombol **Pause/Play** di kiri, **Delete** di kanan (ketuk dua kali; menghapus file aslinya). Cancel digabung ke Delete. Pause melanjutkan dari byte terakhir.
 - Halaman hasil parsing Ext: tombol abu-abu **Magnet** (putar langsung tanpa menunggu daftar file), tombol **Play** lebar penuh, tombol kecil **Download** di bawah Play (film) atau di paling bawah daftar (serial, buka popup checklist season/episode + Semua).
+
+## Pembaruan (VLC hangat, detail Offline, penanda Unduhan)
+- LibVLC dibuat sekali (`VlcHolder`) dan dihangatkan di latar sejak app dibuka. Saat magnet masuk, video dibuka **paralel** dengan preload (tidak menunggu bar Buffer penuh); titik loading tetap tampil sampai video benar-benar main. Bila VLC error di awal (server belum siap), dibuka ulang otomatis maks 8x.
+- Logo Unduhan sekarang tampil di semua halaman (bug id gradient SVG yang kembar di halaman tersembunyi diperbaiki).
+- Penanda hijau "sudah masuk Unduhan" disimpan permanen (tidak hilang saat item diproses Download Manager).
+- Library > Offline: detail film/serial meniru halaman detail utama (background, logo, tahun, durasi, rating IMDb, deskripsi Show More, Trailer, Play, genre, cast, thumbnail episode) lewat add-on terpasang. Panel kontrol bisa digulir; daftar folder disembunyikan secara default (Tampilkan/Sembunyikan); folder bawaan permanen.

@@ -205,3 +205,75 @@ export const playFile = (file: { path: string, name: string }, title: string): b
     }));
     return true;
 };
+
+// ---- Info lengkap untuk halaman detail (background, logo, deskripsi, trailer, rating IMDb, ...) dari add-on terpasang ----
+export type FullMeta = {
+    id: string,
+    name: string,
+    background: string | null,
+    logo: string | null,
+    poster: string | null,
+    description: string,
+    runtime: string,
+    imdbRating: string,
+    imdbId: string | null,
+    releaseInfo: string,
+    genres: string[],
+    cast: string[],
+    trailer: string | null,
+    videos: any[],
+};
+
+const hasMetaResource = (addon: AddonRef, type: string, id: string): boolean => {
+    const m = addon.manifest || {};
+    const res = (m.resources || []).find((r: any) => r === 'meta' || r?.name === 'meta');
+    if (!res) return false;
+    const types: string[] = (typeof res === 'object' && res.types) || m.types || [];
+    if (types.length && !types.includes(type)) return false;
+    const prefixes: string[] = (typeof res === 'object' && res.idPrefixes) || m.idPrefixes || [];
+    return !prefixes.length || prefixes.some((p) => id.startsWith(p));
+};
+
+const toFull = (m: any): FullMeta => {
+    const yt = m.trailerStreams?.[0]?.ytId || m.trailers?.find((t: any) => t?.source)?.source || null;
+    const imdbId = m.imdb_id || (String(m.id || '').startsWith('tt') ? m.id : null);
+    return {
+        id: m.id,
+        name: m.name || '',
+        background: m.background || null,
+        logo: m.logo || null,
+        poster: m.poster || null,
+        description: m.description || '',
+        runtime: m.runtime || '',
+        imdbRating: m.imdbRating || '',
+        imdbId,
+        releaseInfo: String(m.releaseInfo || m.year || ''),
+        genres: m.genres || (m.links || []).filter((l: any) => l.category === 'Genres').map((l: any) => l.name) || [],
+        cast: m.cast || (m.links || []).filter((l: any) => l.category === 'Cast').map((l: any) => l.name) || [],
+        trailer: yt ? `https://www.youtube.com/watch?v=${yt}` : null,
+        videos: m.videos || [],
+    };
+};
+
+const fullCache = new Map<string, Promise<FullMeta | null>>();
+
+export const fetchFullMeta = (id: string, kind: 'movie' | 'series', installed: AddonRef[]): Promise<FullMeta | null> => {
+    const cacheKey = kind + ':' + id;
+    let hit = fullCache.get(cacheKey);
+    if (!hit) {
+        hit = (async () => {
+            const sources = installed.filter((a) => hasMetaResource(a, kind, id)).map(baseOf);
+            if (id.startsWith('tt')) sources.push('https://v3-cinemeta.strem.io');
+            for (const base of Array.from(new Set(sources))) {
+                try {
+                    const res = await json(`${base}/meta/${kind}/${encodeURIComponent(id)}.json`);
+                    if (res?.meta?.name) return toFull(res.meta);
+                } catch (_) { /* coba sumber berikutnya */ }
+            }
+            return null;
+        })();
+        fullCache.set(cacheKey, hit);
+        hit.then((v) => { if (!v) fullCache.delete(cacheKey); });
+    }
+    return hit;
+};
