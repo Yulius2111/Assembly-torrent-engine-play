@@ -357,6 +357,33 @@ private fun StatLines(t: TorrInfo?, size: Long) {
     )
 }
 
+/**
+ * Loading tiga titik hijau (menggantikan CircularProgressIndicator). Gerakannya sama dengan GIF loading yang dikirim:
+ * tiga titik melompat bergantian dari kiri ke kanan, siklus 3,24 dtk. Ukuran kanvas pas dengan titiknya (tidak ada ruang kosong),
+ * latar transparan. [dot] = diameter satu titik.
+ */
+@Composable
+fun DotsLoading(modifier: Modifier = Modifier, dot: androidx.compose.ui.unit.Dp = 12.dp, color: Color = Color(0xFF10D98C)) {
+    val tr = androidx.compose.animation.core.rememberInfiniteTransition(label = "dots")
+    val ms by tr.animateFloat(
+        0f, 3240f,
+        androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(3240, easing = androidx.compose.animation.core.LinearEasing)
+        ),
+        label = "dotsT"
+    )
+    val k = dot.value / 56f                      // 1 satuan GIF = k dp (di GIF: titik 56, jarak 89,5, lompat 76)
+    Canvas(modifier.size(width = ((2 * 89.5f + 56f) * k).dp, height = (56f * k + 76f * k).dp)) {
+        val u = dot.toPx() / 56f
+        val r = 28f * u
+        for (i in 0..2) {
+            val t = ((ms - i * 400f - 80f) / 2240f).coerceIn(0f, 1f)
+            val up = 76f * u * 0.5f * (1f - kotlin.math.cos(2.0 * Math.PI * t).toFloat())
+            drawCircle(color, r, Offset(r + i * 89.5f * u, size.height - r - up))
+        }
+    }
+}
+
 /** Dialog saat torrent sedang ditambahkan (menunggu info dari peer). */
 @Composable
 fun AddDialog(info: TorrInfo?, message: String, onCancel: () -> Unit) {
@@ -377,7 +404,7 @@ fun AddDialog(info: TorrInfo?, message: String, onCancel: () -> Unit) {
             StatLines(info, info?.torrentSize ?: 0L)
             Spacer(Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(color = Accent, modifier = Modifier.size(26.dp), strokeWidth = 3.dp)
+                DotsLoading(dot = 8.dp)
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = onCancel) { Text("Batal", color = Accent) }
             }
@@ -501,31 +528,53 @@ fun CacheExplain(cfg: CacheCfg) {
     }
 }
 
-/** Panel status kecil di pojok kiri atas player: nama torrent, peers/seeds, kecepatan, ukuran, dan bar cache. */
+/**
+ * Panel status di pojok kiri atas player: nama torrent, mode koneksi (Soft/Default/Fast/Ultra Fast), kecepatan,
+ * total terunduh (akumulasi), buffer, dan bar cache. Tetap berjalan selama player terbuka.
+ * [ready] = video sudah benar-benar main. Sebelum itu Buffer menghitung sisa MB sampai video bisa diputar.
+ */
 @Composable
 fun TorrStatusPanel(
-    t: TorrInfo?, title: String, size: Long, cfg: CacheCfg?, behind: Long?, ahead: Long?, modifier: Modifier = Modifier
+    t: TorrInfo?, title: String, size: Long, cfg: CacheCfg?, behind: Long?, ahead: Long?,
+    mode: TorrMode, onMode: (TorrMode) -> Unit, ready: Boolean, fallbackLabel: String = "", modifier: Modifier = Modifier
 ) {
+    // Akumulasi unduhan: pakai hitungan server bila ada; kalau tidak, jumlahkan kecepatan tiap detik.
+    var acc by remember(t?.hash) { mutableDoubleStateOf(0.0) }
+    val cur by rememberUpdatedState(t)
+    LaunchedEffect(t?.hash) {
+        while (true) {
+            delay(1000)
+            acc += cur?.downSpeed ?: 0.0
+        }
+    }
     Column(
-        modifier.width(290.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xCC1C1E24))
+        modifier.width(300.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xCC1C1E24))
             .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
         Text(
             t?.title?.ifBlank { null } ?: title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium,
             maxLines = 1, overflow = TextOverflow.Ellipsis
         )
-        val st = statLabel(t)
+        val st = if (t != null) statLabel(t) else fallbackLabel.uppercase()
         if (st.isNotEmpty()) Text(st, color = LabelCol, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        Spacer(Modifier.height(3.dp))
+        Spacer(Modifier.height(4.dp))
+        // Tombol mode (menggantikan baris Peers/Seeds)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (m in TorrMode.entries) {
+                val on = m == mode
+                Box(
+                    Modifier.weight(1f).height(26.dp).clip(RoundedCornerShape(8.dp))
+                        .background(if (on) Accent else Color(0x33FFFFFF)).clickable { onMode(m) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(m.label, color = if (on) OnAccent else Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
         if (t != null) {
-            Text(
-                buildAnnotatedString {
-                    append(kv("Peers", "${t.activePeers}/${t.totalPeers}")); append("  ")
-                    append(kv("Seeds", "${t.seeds}")); append("  ")
-                    append(kv("Size", fmtBytes(if (size > 0) size else t.torrentSize)))
-                },
-                fontSize = 11.sp, maxLines = 1
-            )
+            val total = if (size > 0) size else t.torrentSize
+            val done = maxOf(t.downloaded, acc.toLong()).let { if (total > 0) minOf(it, total) else it }
             Text(
                 buildAnnotatedString {
                     append(kv("Down", fmtSpeed(t.downSpeed))); append("  ")
@@ -533,11 +582,20 @@ fun TorrStatusPanel(
                 },
                 fontSize = 11.sp, maxLines = 1
             )
+            Text(
+                buildAnnotatedString {
+                    append(kv("Download", if (total > 0) "${fmtBytes(done)}/${fmtBytes(total)}" else fmtBytes(done)))
+                },
+                fontSize = 11.sp, maxLines = 1
+            )
         }
         if (cfg != null) {
             val preCap = (cfg.bytes * cfg.preloadPct.coerceIn(0, 100) / 100).coerceAtLeast(1L)
-            val pf = ((ahead ?: 0L).toFloat() / preCap).coerceIn(0f, 1f)
-            val pAnim by androidx.compose.animation.core.animateFloatAsState(pf, androidx.compose.animation.core.tween(350), label = "preP")
+            val aheadCap = (cfg.bytes * cfg.readAheadPct.coerceIn(0, 100) / 100).coerceAtLeast(1L)
+            val have = ahead ?: 0L
+            val target = if (ready) aheadCap else preCap
+            val pf = (have.toFloat() / target).coerceIn(0f, 1f)
+            val pAnim by androidx.compose.animation.core.animateFloatAsState(pf, androidx.compose.animation.core.tween(350), label = "bufP")
             val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "pulse")
             val glow by pulse.animateFloat(
                 0.55f, 1f,
@@ -548,18 +606,21 @@ fun TorrStatusPanel(
             )
             Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (pf >= 1f) "Preload selesai" else "Preload ${(pf * 100).toInt()}%",
-                    color = PreloadCol, fontSize = 10.sp, fontWeight = FontWeight.Bold
-                )
+                Text("Buffer", color = PreloadCol, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(6.dp))
                 Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x33FFFFFF))) {
                     Box(
-                        Modifier.fillMaxHeight().fillMaxWidth(pAnim).background(PreloadCol.copy(alpha = if (pf >= 1f) 1f else glow))
+                        Modifier.fillMaxHeight().fillMaxWidth(pAnim).background(PreloadCol.copy(alpha = if (ready || pf >= 1f) 1f else glow))
                     )
                 }
                 Spacer(Modifier.width(6.dp))
-                Text("${fmtBytes(minOf(ahead ?: 0L, preCap))}/${fmtBytes(preCap)}", color = Color(0xFFC9CDD6), fontSize = 10.sp, maxLines = 1)
+                Text("${fmtBytes(minOf(have, target))}/${fmtBytes(target)}", color = Color(0xFFC9CDD6), fontSize = 10.sp, maxLines = 1)
+            }
+            if (!ready) {
+                Text(
+                    if (have >= preCap) "Buffer cukup, membuka video…" else "Sisa ${fmtBytes(preCap - have)} sampai video main",
+                    color = LabelCol, fontSize = 10.sp, maxLines = 1
+                )
             }
             Spacer(Modifier.height(5.dp))
             CacheBar(cfg, behind, ahead, barHeight = 10.dp)

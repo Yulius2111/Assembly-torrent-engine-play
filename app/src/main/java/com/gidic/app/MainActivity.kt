@@ -224,6 +224,15 @@ fun KataKlikApp(activity: MainActivity) {
     var cacheCfg by remember { mutableStateOf<CacheCfg?>(null) }
     var fillBehind by remember { mutableLongStateOf(0L) }
     var fillAhead by remember { mutableLongStateOf(0L) }
+    // Mode koneksi (Soft / Default / Fast / Ultra Fast) + link aktif (untuk menambah ulang torrent setelah ganti mode).
+    var torrMode by remember { mutableStateOf(TorrMode.of(prefs.getString("torr_mode", "default"))) }
+    var torrLink by remember { mutableStateOf("") }
+    var reloadTick by remember { mutableIntStateOf(0) }
+    val reloadHandled = remember { intArrayOf(0) }
+    // true setelah video benar-benar main. Selama false: loading tiga titik tampil, seek bar/kontrol disembunyikan.
+    var videoReady by remember { mutableStateOf(false) }
+    // Layar player (hitam + loading + info) tampil langsung begitu magnet diterima - tanpa layar Home di belakangnya.
+    val showShell = inPlayer || adding || (fromUi && torr != null && playlistOpen)
 
     // ---------- State player ----------
     var playing by remember { mutableStateOf(false) }
@@ -326,6 +335,7 @@ fun KataKlikApp(activity: MainActivity) {
             if (!seeking) { posMs = max(0L, player.time); lenMs = max(0L, player.length) }
             playing = player.isPlaying
             if (playing) hasPlayed[0] = true
+            if (playing && !videoReady && current != null && player.time > 0L) videoReady = true
             // Dibuka dari UI Stremio: kirim "started" dan posisi tiap detik supaya progres tersimpan di UI.
             if (fromUi && current != null && playing) {
                 if (!startedSent[0]) { startedSent[0] = true; PlayerBridge.started() }
@@ -425,10 +435,10 @@ fun KataKlikApp(activity: MainActivity) {
     }
 
     // Player = landscape penuh tanpa system bar. Di luar player = orientasi bebas.
-    LaunchedEffect(inPlayer) {
+    LaunchedEffect(showShell) {
         val w = activity.window
         val c = WindowCompat.getInsetsController(w, w.decorView)
-        if (inPlayer) {
+        if (showShell) {
             activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             c.hide(WindowInsetsCompat.Type.systemBars())
@@ -490,6 +500,7 @@ fun KataKlikApp(activity: MainActivity) {
         lastTrack[0] = -1L
         bufferEnd = 0L
         posMs = 0L; lenMs = 0L
+        videoReady = false
         current = v
     }
 
@@ -511,6 +522,7 @@ fun KataKlikApp(activity: MainActivity) {
         setBrightness(-1f)      // di luar player ikut kecerahan sistem; nilai terakhir tetap diingat
         cues = emptyList(); caption = ""; curIdx = -1
         playing = false; posMs = 0L; lenMs = 0L
+        videoReady = false
         preloading = false; preload = null
         current = null
         if (fromUi) {
@@ -618,6 +630,10 @@ fun KataKlikApp(activity: MainActivity) {
         val gen = addGen.incrementAndGet()
         adding = true; addInfo = null; addMsg = "Menjalankan server"; addHash = ""
         playlistOpen = false
+        torrLink = link
+        videoReady = false
+        statusVisible = s.showPreload
+        fillBehind = 0L; fillAhead = 0L
         scope.launch {
             fun alive() = gen == addGen.get()
             try {
@@ -628,6 +644,17 @@ fun KataKlikApp(activity: MainActivity) {
                     failTorr("TorrServer tidak bisa dijalankan. Coba pasang ulang lewat menu TorrServer.")
                     return@launch
                 }
+                // Pasang mode koneksi + baca pengaturan cache (untuk bar buffer) SEBELUM torrent ditambah:
+                // TorrServer membuang semua torrent aktif tiap pengaturan berubah.
+                val cfg0 = withContext(Dispatchers.IO) {
+                    try {
+                        TorrApi.applyMode(torrMode)
+                        val j = TorrApi.settings()
+                        CacheCfg(j.optLong("CacheSize", 60L * 1048576L), j.optInt("ReaderReadAHead", 90), j.optInt("PreloadCache", 10))
+                    } catch (_: Exception) { null }
+                }
+                if (!alive()) return@launch
+                if (cfg0 != null) cacheCfg = cfg0
                 // torrent sebelumnya dibuang dulu
                 torr?.let { old -> launch(Dispatchers.IO) { TorrApi.drop(old.hash) } }
                 torr = null; playlist = emptyList(); playIdx = -1
@@ -701,6 +728,31 @@ fun KataKlikApp(activity: MainActivity) {
                     failTorr("Gagal: ${e.message ?: "kesalahan tidak diketahui"}")
                 }
             }
+        }
+    }
+
+    /** Ganti mode koneksi (tombol di panel info). Disimpan permanen; langsung berlaku untuk torrent yang sedang jalan. */
+    fun changeMode(m: TorrMode) {
+        if (m == torrMode) return
+        torrMode = m
+        prefs.edit().putString("torr_mode", m.id).apply()
+        modeToast = "${m.label}: ${m.desc}"
+        if (current?.torrFile != null) {
+            // Sedang memutar: simpan posisi, hentikan, lalu siapkan ulang (torrent ditambah ulang, preload, lanjut dari posisi tadi).
+            savePos()
+            hasPlayed[0] = false
+            try { player.stop() } catch (_: Exception) {}
+            videoReady = false
+            playing = false
+            reloadTick++
+        } else if (adding && linkText.isNotBlank()) {
+            // Masih menunggu info torrent: mulai ulang penambahan dengan mode baru.
+            addGen.incrementAndGet()
+            val h = addHash
+            addHash = ""
+            if (h.isNotEmpty()) scope.launch(Dispatchers.IO) { TorrApi.drop(h) }
+            adding = false
+            startTorrent(linkText)
         }
     }
 
@@ -872,12 +924,20 @@ fun KataKlikApp(activity: MainActivity) {
     }
 
     // Video dipilih -> player muncul. Untuk torrent: preload dulu. Lalu lanjut dari posisi terakhir dan muat subtitle.
-    LaunchedEffect(current) {
+    LaunchedEffect(current, reloadTick) {
         val v = current
         if (v != null) {
             while (!attached[0]) delay(16)
             val tf = v.torrFile
             if (tf != null) {
+                // Mode diganti saat memutar: TorrServer membuang torrent aktif, jadi tambah ulang lalu preload lagi.
+                if (reloadTick != reloadHandled[0]) {
+                    reloadHandled[0] = reloadTick
+                    withContext(Dispatchers.IO) {
+                        try { TorrApi.applyMode(torrMode) } catch (_: Exception) {}
+                        try { if (torrLink.isNotEmpty()) TorrApi.add(torrLink) } catch (_: Exception) {}
+                    }
+                }
                 preloading = true
                 preload = torr
                 statusVisible = s.showPreload
@@ -925,8 +985,7 @@ fun KataKlikApp(activity: MainActivity) {
                 } finally {
                     if (current == null || current == v) { preloading = false; preload = null }
                 }
-                // Info status disembunyikan otomatis setelah preload penuh; bisa ditampilkan lagi lewat Setting.
-                statusVisible = false
+                // Info status TIDAK ditutup otomatis: tetap berjalan sampai player ditutup (bisa disembunyikan lewat Setting).
                 // subtitle .srt yang ikut di dalam torrent
                 val t = torr
                 if (t != null && extSubs.isEmpty()) {
@@ -1095,6 +1154,10 @@ fun KataKlikApp(activity: MainActivity) {
         when {
             confirmExit -> confirmExit = false
             confirmClear -> confirmClear = false
+            showShell && !inPlayer -> {
+                if (adding) cancelAdd()
+                else { endTorrent(); if (fromUi) { PlayerBridge.closed(0L, 0L, false); fromUi = false; activity.finish() } }
+            }
             inPlayer -> if (panelOpen) panelOpen = false
                 else if (onlineDialog) onlineDialog = false
                 else if (subDialog) skipSubtitle()
@@ -1253,7 +1316,7 @@ fun KataKlikApp(activity: MainActivity) {
     // ======================= UI =======================
     Box(Modifier.fillMaxSize().background(Bg)) {
         when {
-            inPlayer -> Box(
+            showShell -> Box(
                 Modifier.fillMaxSize().background(Color.Black)
                     .onGloballyPositioned { rootOrigin = it.positionInWindow() }
                     .onSizeChanged { rootSize = it }
@@ -1335,7 +1398,7 @@ fun KataKlikApp(activity: MainActivity) {
                     )
                     for (r in ripples.toList()) key(r.id) { TapRipple(r.pos) { ripples.remove(r) } }
                     AnimatedVisibility(
-                        visible = showControls,
+                        visible = showControls && videoReady,
                         enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 3 },
                         exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 3 },
                         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -1356,19 +1419,34 @@ fun KataKlikApp(activity: MainActivity) {
                         )
                     }
                     // Status torrent (nama, peers/seeds, speed, size, bar cache). Tampil/sembunyi lewat Setting paling atas.
+                    // Sebelum video dibuka (menambah torrent): panel tetap tampil dengan info yang sudah ada.
                     val curTf = current?.torrFile
-                    if (curTf != null && statusVisible) {
+                    if (statusVisible && (curTf != null || (current == null && (adding || torr != null)))) {
                         TorrStatusPanel(
-                            t = torr, title = videoName, size = curTf.length, cfg = cacheCfg,
+                            t = if (current == null) (addInfo ?: torr) else torr,
+                            title = if (current != null) videoName else "Torrent…",
+                            size = curTf?.length ?: 0L, cfg = cacheCfg,
                             behind = fillBehind, ahead = fillAhead,
+                            mode = torrMode, onMode = { changeMode(it) }, ready = videoReady,
+                            fallbackLabel = addMsg,
                             modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 8.dp)
                         )
                     }
-                    if (preloading) {
-                        CircularProgressIndicator(color = Accent, modifier = Modifier.align(Alignment.Center).size(34.dp), strokeWidth = 3.dp)
+                    // Loading tiga titik: hilang begitu video benar-benar bisa diputar.
+                    if (!videoReady) {
+                        DotsLoading(Modifier.align(Alignment.Center), dot = 12.dp)
+                    }
+                    if (current == null) {
+                        Box(
+                            Modifier.align(Alignment.TopEnd).padding(8.dp).size(40.dp).clickable {
+                                if (adding) cancelAdd()
+                                else { endTorrent(); if (fromUi) { PlayerBridge.closed(0L, 0L, false); fromUi = false; activity.finish() } }
+                            },
+                            contentAlignment = Alignment.Center
+                        ) { CloseIcon(Color(0xB3FFFFFF)) }
                     }
                     Row(Modifier.align(Alignment.TopEnd).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (s.showTools) {
+                        if (current != null && s.showTools) {
                             // Satu tombol "Setting": buka subtitle, posisi, ukuran, track audio, dekode, layar, preload
                             Row(
                                 Modifier.bounceClick { panelOpen = true; showControls = false }.height(36.dp).clip(RoundedCornerShape(18.dp))
@@ -1384,7 +1462,7 @@ fun KataKlikApp(activity: MainActivity) {
                             }
                         }
                         // Titik dua: hanya tampil/sembunyikan tombol di sebelah kirinya
-                        Box(
+                        if (current != null) Box(
                             Modifier.size(40.dp).clickable { s.showTools = !s.showTools; if (!s.showTools) showControls = false },
                             contentAlignment = Alignment.Center
                         ) { ColonIcon(Color(0xB3FFFFFF)) }
@@ -1502,11 +1580,6 @@ fun KataKlikApp(activity: MainActivity) {
             onBack = { onlineDialog = false },
             onDownloaded = { bytes -> storeSubtitle(cur, bytes, true) }
         )
-    }
-
-    // Torrent sedang ditambahkan
-    if (adding) {
-        AddDialog(info = addInfo, message = addMsg, onCancel = { cancelAdd() })
     }
 
     // Daftar file torrent (bundle banyak file)

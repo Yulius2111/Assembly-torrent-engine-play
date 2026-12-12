@@ -42,8 +42,28 @@ data class TorrInfo(
     val torrentSize: Long,
     val preloaded: Long,
     val preloadSize: Long,
-    val files: List<TorrFile>
+    val files: List<TorrFile>,
+    /** Akumulasi byte yang sudah terunduh dari peer sejak torrent ditambahkan (0 bila server tidak melaporkan). */
+    val downloaded: Long = 0L
 )
+
+/**
+ * Mode koneksi seperti Stremio. Dipetakan ke pengaturan TorrServer: jumlah koneksi peer + batas kecepatan unduh (KB/s).
+ * - Soft: peer sedikit, batas kecil (hemat data, HP/router murah tidak hang).
+ * - Default: ~55 koneksi, batas sedang untuk pemutaran biasa.
+ * - Fast: peer lebih banyak + batas lebih tinggi supaya buffer cepat terisi.
+ * - Ultra Fast: peer terbanyak, batas naik (soft limit 8 MB/s = 64 Mbps).
+ */
+enum class TorrMode(val id: String, val label: String, val connections: Int, val downKBs: Int, val upKBs: Int, val desc: String) {
+    SOFT("soft", "Soft", 35, 3072, 128, "35 koneksi, maks 3 MB/s"),
+    DEFAULT("default", "Default", 55, 4096, 256, "55 koneksi, maks 4 MB/s"),
+    FAST("fast", "Fast", 200, 6144, 512, "200 koneksi, maks 6 MB/s"),
+    ULTRA("ultra", "Ultra Fast", 400, 10240, 1024, "400 koneksi, batas naik sampai 8-10 MB/s");
+
+    companion object {
+        fun of(id: String?): TorrMode = entries.firstOrNull { it.id == id } ?: DEFAULT
+    }
+}
 
 /** Status cache TorrServer: potongan (piece) mana yang sudah selesai diunduh. */
 class CacheState(val pieceLen: Long, val done: Set<Int>)
@@ -188,7 +208,8 @@ object TorrApi {
             torrentSize = j.optLong("torrent_size"),
             preloaded = j.optLong("preloaded_bytes"),
             preloadSize = j.optLong("preload_size"),
-            files = files
+            files = files,
+            downloaded = maxOf(j.optLong("bytes_read_useful_data"), j.optLong("bytes_read_data"))
         )
     }
 
@@ -336,6 +357,19 @@ object TorrApi {
     fun settings(): JSONObject = JSONObject(request("POST", "/settings", JSONObject().put("action", "get").toString(), 5000))
 
     /** Server mengganti seluruh pengaturan, jadi kirim balik semua kolom yang ada (yang tidak diubah tetap utuh). */
+    /**
+     * Pasang mode koneksi. Hanya menulis bila nilainya beda. PENTING: TorrServer membuang semua torrent aktif
+     * setiap pengaturan diubah, jadi kembalikan true bila benar-benar diubah (pemanggil harus menambah ulang torrent).
+     */
+    fun applyMode(mode: TorrMode): Boolean {
+        val j = settings()
+        if (j.optInt("ConnectionsLimit") == mode.connections && j.optInt("DownloadRateLimit") == mode.downKBs &&
+            j.optInt("UploadRateLimit") == mode.upKBs) return false
+        j.put("ConnectionsLimit", mode.connections).put("DownloadRateLimit", mode.downKBs).put("UploadRateLimit", mode.upKBs)
+        setSettings(j)
+        return true
+    }
+
     fun setSettings(sets: JSONObject) {
         request("POST", "/settings", JSONObject().put("action", "set").put("sets", sets).toString(), 8000)
     }

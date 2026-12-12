@@ -19,6 +19,17 @@
             min-width: 0;
         }
 
+        .add {
+            flex: none;
+            height: 2.75rem;
+            padding: 0 1.1rem;
+            border-radius: 1.4rem;
+            background-color: var(--accent-background-color, #7b5bf5);
+            color: var(--foreground-color-primary);
+            font-weight: 600;
+            white-space: nowrap;
+        }
+
         .gear {
             flex: none;
             display: grid;
@@ -257,6 +268,36 @@
         .fill {
             height: 100%;
             background-color: var(--accent-background-color, #7b5bf5);
+        }
+    }
+
+    .folder {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        margin: 0.4rem 0;
+
+        .folder-path {
+            flex: 1 1 auto;
+            min-width: 0;
+            overflow-wrap: anywhere;
+            font-size: 0.875rem;
+        }
+    }
+
+    .folder-default {
+        margin-top: 0.5rem;
+        font-size: 0.8rem;
+        color: var(--foreground-color-secondary);
+
+        summary {
+            cursor: pointer;
+            padding: 0.3rem 0;
+        }
+
+        .folder-path {
+            padding: 0.15rem 0;
+            overflow-wrap: anywhere;
         }
     }
 }

@@ -118,6 +118,25 @@ class NativeBridge(activity: Activity) {
         }.start()
     }
 
+    /** Daftar folder pindai (JSON): [{path, builtin, exists}] - bawaan + tambahan pengguna. */
+    @JavascriptInterface
+    fun offlineFolders(): String = try {
+        ref.get()?.let { OfflineScan.foldersJson(it.applicationContext).toString() } ?: "[]"
+    } catch (_: Throwable) { "[]" }
+
+    /** Tombol Add: buka pemilih folder. Hasilnya dikirim sebagai event 'offlinefolders' {added|error}. */
+    @JavascriptInterface
+    fun offlineAddFolder() {
+        val act = ref.get() as? MainActivity ?: return
+        act.runOnUiThread { try { act.pickFolder() } catch (_: Throwable) {} }
+    }
+
+    @JavascriptInterface
+    fun offlineRemoveFolder(path: String) {
+        val act = ref.get() ?: return
+        try { OfflineScan.removeCustomFolder(act.applicationContext, path) } catch (_: Throwable) {}
+    }
+
     @JavascriptInterface
     fun exitApp() {
         ref.get()?.runOnUiThread { ref.get()?.finishAndRemoveTask() }

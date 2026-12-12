@@ -24,6 +24,12 @@ const hm = (ms?: number) => {
     return min >= 60 ? `${Math.floor(min / 60)}j ${min % 60}m` : `${min} mnt`;
 };
 
+type Folder = { path: string, builtin: boolean, exists: boolean };
+const readFolders = (): Folder[] => {
+    try { return JSON.parse(native()?.offlineFolders?.() || '[]') as Folder[]; } catch (_) { return []; }
+};
+const shortPath = (path: string) => path.replace(/^\/storage\/emulated\/0\/?/, '/').replace(/^\/storage\//, 'SD ');
+
 const usePositions = () => {
     const [progress, setProgress] = useState<Record<string, Progress>>(readProgress);
     useEffect(() => {
@@ -123,12 +129,15 @@ type PanelProps = {
     hidden: number,
     access: boolean,
     scanning: boolean,
+    folders: Folder[],
     onCfg: (cfg: Cfg) => void,
     onScan: () => void,
     onAccess: () => void,
     onRefreshCovers: () => void,
+    onAddFolder: () => void,
+    onRemoveFolder: (path: string) => void,
 };
-const ControlPanel = ({ cfg, total, hidden, access, scanning, onCfg, onScan, onAccess, onRefreshCovers }: PanelProps) => (
+const ControlPanel = ({ cfg, total, hidden, access, scanning, folders, onCfg, onScan, onAccess, onRefreshCovers, onAddFolder, onRemoveFolder }: PanelProps) => (
     <div className={styles['panel']}>
         <div className={styles['panel-title']}>Kontrol pustaka</div>
         <div className={styles['panel-hint']}>
@@ -140,6 +149,23 @@ const ControlPanel = ({ cfg, total, hidden, access, scanning, onCfg, onScan, onA
             {total - hidden} video tampil, {hidden} disembunyikan dari {total} file.
             <br />
             File di bawah 20 MB tidak pernah dipindai. Durasi yang tidak terbaca hanya dinilai dari ukuran.
+        </div>
+        <div className={styles['panel-title']}>Folder yang dipindai</div>
+        <div className={styles['panel-hint']}>
+            Folder film &amp; unduhan umum dipindai otomatis ({folders.filter((f) => f.builtin).length} folder ditemukan di HP ini). Tambahkan folder lain dengan tombol Add.
+        </div>
+        {folders.filter((f) => !f.builtin).map((f) => (
+            <div key={f.path} className={styles['folder']}>
+                <div className={styles['folder-path']}>{shortPath(f.path)}{f.exists ? '' : ' (tidak ada)'}</div>
+                <button className={styles['button']} onClick={() => onRemoveFolder(f.path)}>Hapus</button>
+            </div>
+        ))}
+        <details className={styles['folder-default']}>
+            <summary>Lihat folder default</summary>
+            {folders.filter((f) => f.builtin).map((f) => <div key={f.path} className={styles['folder-path']}>{shortPath(f.path)}</div>)}
+        </details>
+        <div className={styles['actions']}>
+            <button className={styles['button']} onClick={onAddFolder}>+ Add folder</button>
         </div>
         <div className={styles['actions']}>
             {access ?
@@ -163,6 +189,7 @@ const OfflineView = () => {
     const [access, setAccess] = useState<boolean>(() => { try { return !!native()?.offlineAccess(); } catch (_) { return false; } });
     const [scanning, setScanning] = useState(false);
     const [error, setError] = useState('');
+    const [folders, setFolders] = useState<Folder[]>(readFolders);
     const [metas, setMetas] = useState<Record<string, Meta | undefined>>({});
     const [metaRound, setMetaRound] = useState(0);
     const [openKey, setOpenKey] = useState<string | null>(null);
@@ -192,6 +219,26 @@ const OfflineView = () => {
         window.addEventListener('offlinescan', onScan);
         return () => window.removeEventListener('offlinescan', onScan);
     }, []);
+
+    // Izin akses file diminta di sini (bukan saat app dibuka): saat tab Offline pertama kali dimasuki, atau tiap masuk tab selama izin belum ada.
+    useEffect(() => {
+        let granted = false;
+        try { granted = !!native()?.offlineAccess(); } catch (_) { granted = false; }
+        if (!granted) {
+            try { native()?.offlineRequest(); } catch (_) { /* tombol manual tetap tersedia */ }
+        }
+    }, []);
+
+    // Hasil tombol Add: folder baru tersimpan di native, lalu daftar dimuat ulang dan dipindai.
+    useEffect(() => {
+        const onFolders = ({ detail }: any) => {
+            setFolders(readFolders());
+            if (detail?.error) setError(detail.error);
+            if (detail?.added) scan();
+        };
+        window.addEventListener('offlinefolders', onFolders);
+        return () => window.removeEventListener('offlinefolders', onFolders);
+    }, [scan]);
 
     // Tiap tab dibuka: pindai inkremental (hanya file baru yang dihitung ulang di sisi native; daftar lama langsung tampil dari cache).
     useEffect(() => {
@@ -264,6 +311,16 @@ const OfflineView = () => {
     }
 
     const requestAccess = () => { try { native().offlineRequest(); } catch (_) { setError('Gagal membuka pengaturan izin'); } };
+    const addFolder = () => {
+        setError('');
+        if (!access) { requestAccess(); return; }
+        try { native().offlineAddFolder(); } catch (_) { setError('Gagal membuka pemilih folder'); }
+    };
+    const removeFolder = (path: string) => {
+        try { native().offlineRemoveFolder(path); } catch (_) { return; }
+        setFolders(readFolders());
+        scan();
+    };
 
     return (
         <div className={styles['offline']}>
@@ -279,6 +336,7 @@ const OfflineView = () => {
                     stretch={true}
                     onSelect={(value: string) => { setView(value === 'series' ? 'series' : 'movie'); setPanel(false); }}
                 />
+                <button className={styles['add']} aria-label={'Tambah folder'} onClick={addFolder}>+ Add</button>
                 <button className={`${styles['gear']} ${panel ? styles['on'] : ''}`} aria-label={'Kontrol pustaka'} onClick={() => setPanel((p) => !p)}>
                     <Icon className={styles['icon']} name={'settings'} />
                 </button>
@@ -292,10 +350,13 @@ const OfflineView = () => {
                         hidden={files.length - visible.length}
                         access={access}
                         scanning={scanning}
+                        folders={folders}
                         onCfg={changeCfg}
                         onScan={scan}
                         onAccess={requestAccess}
                         onRefreshCovers={refreshCovers}
+                        onAddFolder={addFolder}
+                        onRemoveFolder={removeFolder}
                     />
                     :
                     !access ?

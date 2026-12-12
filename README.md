@@ -8,3 +8,8 @@ Satu app: UI stremio-web (WebView) sebagai tampilan utama + engine KataKlik (Tor
 - Package `com.stremio.v3` (UI) dan `com.gidic.app` (engine) dalam satu modul `app`. targetSdk 28 (syarat menjalankan binary TorrServer).
 
 Build: upload `Stremio-v1.zip` ke root repo (workflow `.github/workflows/blank.yml` terpasang sekali) -> APK di Releases.
+
+## Pembaruan terbaru
+- Library > Offline: tombol **+ Add** (pilih folder). Default pindai = daftar folder film/unduhan umum (internal + SD card). Izin "akses semua file" diminta saat tab Offline dibuka, bukan saat app dibuka.
+- Player torrent: magnet langsung masuk player (tanpa layar Home), loading tiga titik, seek bar/kontrol tersembunyi sampai video main, info torrent tetap jalan sampai player ditutup.
+- Panel info: tombol mode Soft / Default / Fast / Ultra Fast (menggantikan baris Peers), Download akumulasi (mis. 25/600 MB), bar **Buffer** (sisa MB sampai video main).

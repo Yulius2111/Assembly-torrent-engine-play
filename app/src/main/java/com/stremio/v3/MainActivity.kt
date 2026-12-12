@@ -36,6 +36,27 @@ class MainActivity : ComponentActivity() {
 
     private var feeder: DownloadFeeder? = null
 
+    /** Pemilih folder (tombol Add di tab Offline). Folder dipakai sebagai path biasa, jadi butuh akses semua file. */
+    private val folderPicker = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
+        val detail = org.json.JSONObject()
+        if (uri == null) detail.put("cancelled", true)
+        else {
+            val path = OfflineScan.treeUriToPath(uri)
+            if (path == null) detail.put("error", "Folder ini tidak bisa dibaca sebagai path.")
+            else {
+                OfflineScan.addCustomFolder(applicationContext, path)
+                detail.put("added", path)
+            }
+        }
+        js("window.dispatchEvent(new CustomEvent('offlinefolders',{detail:$detail}))")
+    }
+
+    fun pickFolder() {
+        try { folderPicker.launch(null) } catch (_: Throwable) {
+            js("window.dispatchEvent(new CustomEvent('offlinefolders',{detail:{error:'Pemilih folder tidak tersedia.'}}))")
+        }
+    }
+
     /** Jalankan JavaScript di WebView (aman dipanggil dari thread mana pun). */
     fun js(code: String) {
         web.post { try { web.evaluateJavascript(code, null) } catch (_: Throwable) {} }
@@ -138,10 +159,9 @@ class MainActivity : ComponentActivity() {
         }.start()
         feeder = DownloadFeeder(this).also { it.start() }
 
-        // Pustaka lokal: minta izin akses file sejak app dibuka (sekali per peluncuran); kalau sudah diizinkan langsung pindai di latar.
-        try {
-            if (!OfflineScan.hasAccess(this)) OfflineScan.request(this) else OfflineScan.warm(this)
-        } catch (_: Throwable) {}
+        // Pustaka lokal: izin akses file TIDAK diminta di sini lagi - diminta saat tab Offline dibuka (UI web).
+        // Kalau sudah diizinkan, pindai di latar supaya daftar siap.
+        try { if (OfflineScan.hasAccess(this)) OfflineScan.warm(this) } catch (_: Throwable) {}
     }
 
     private fun startWeb() {

@@ -17,7 +17,8 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 
 /**
- * Pustaka lokal (tab Offline): memindai penyimpanan HP untuk file video.
+ * Pustaka lokal (tab Offline): memindai folder video di HP.
+ * Default: daftar folder film/unduhan umum (DEFAULT_INTERNAL / DEFAULT_SD); pengguna bisa menambah folder lewat tombol Add.
  *
  * Hemat: hasil pindai (path, ukuran, tanggal ubah, durasi) disimpan di filesDir/offline_index.json.
  * Pindai berikutnya hanya membaca daftar file (murah); durasi hanya dihitung untuk file BARU atau yang berubah.
@@ -61,15 +62,73 @@ object OfflineScan {
         Thread { try { scan(app) } catch (_: Throwable) {} }.start()
     }
 
-    private fun roots(): List<File> {
+    /** Folder bawaan (relatif terhadap akar penyimpanan internal). Dipindai otomatis bila ada. */
+    val DEFAULT_INTERNAL = listOf(
+        "Movies", "Movie", "Films", "Film", "Bioskop", "Sinema", "Nonton", "Videos", "Video",
+        "Download", "Downloads", "Unduhan", "Media/Video",
+        "ADM", "1DM", "UCDownloads", "Opera/downloads", "Opera/unduhan",
+        "Android/data/com.android.chrome/files/Download",
+        "Download/Browser", "Unduhan/Browser", "Unduhan/Film", "Download/Film"
+    )
+
+    /** Folder bawaan di kartu SD / penyimpanan eksternal (/storage/XXXX-XXXX/...). */
+    val DEFAULT_SD = listOf("Movies", "Film", "Bioskop", "Video", "Download", "Unduhan")
+
+    private const val PREFS = "offline_folders"
+    private const val KEY_CUSTOM = "custom"
+
+    private fun internalRoot(): File? = try { Environment.getExternalStorageDirectory() } catch (_: Throwable) { null }
+
+    private fun sdRoots(): List<File> = try {
+        File("/storage").listFiles()?.filter { it.isDirectory && it.name != "emulated" && it.name != "self" && it.canRead() } ?: emptyList()
+    } catch (_: Throwable) { emptyList() }
+
+    /** Folder bawaan yang benar-benar ada di HP ini. */
+    fun defaultFolders(): List<File> {
         val out = ArrayList<File>()
-        try { Environment.getExternalStorageDirectory()?.let { if (it.canRead()) out.add(it) } } catch (_: Throwable) {}
-        try {
-            File("/storage").listFiles()?.forEach {
-                if (it.isDirectory && it.name != "emulated" && it.name != "self" && it.canRead()) out.add(it)
-            }
-        } catch (_: Throwable) {}
+        internalRoot()?.let { r -> for (n in DEFAULT_INTERNAL) out.add(File(r, n)) }
+        for (sd in sdRoots()) for (n in DEFAULT_SD) out.add(File(sd, n))
+        return out.filter { try { it.isDirectory } catch (_: Throwable) { false } }
+    }
+
+    fun customFolders(ctx: Context): List<String> = try {
+        val arr = JSONArray(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_CUSTOM, "[]"))
+        (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotEmpty() }
+    } catch (_: Throwable) { emptyList() }
+
+    private fun saveCustom(ctx: Context, list: List<String>) {
+        val arr = JSONArray()
+        list.distinct().forEach { arr.put(it) }
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_CUSTOM, arr.toString()).apply()
+    }
+
+    fun addCustomFolder(ctx: Context, path: String) = saveCustom(ctx, customFolders(ctx) + path)
+    fun removeCustomFolder(ctx: Context, path: String) = saveCustom(ctx, customFolders(ctx).filter { it != path })
+
+    /** Alamat folder hasil pemilih folder (SAF) -> path file biasa (butuh akses semua file). Null bila tidak dikenali. */
+    fun treeUriToPath(uri: Uri): String? = try {
+        val id = android.provider.DocumentsContract.getTreeDocumentId(uri)   // "primary:Movies" / "1234-ABCD:Film"
+        val vol = id.substringBefore(':')
+        val rel = id.substringAfter(':', "")
+        val base = if (vol.equals("primary", true)) (internalRoot()?.absolutePath ?: "/storage/emulated/0") else "/storage/$vol"
+        if (rel.isEmpty()) base else "$base/$rel"
+    } catch (_: Throwable) { null }
+
+    /** Daftar folder untuk UI: [{path, builtin, exists}]. */
+    fun foldersJson(ctx: Context): JSONArray {
+        val out = JSONArray()
+        defaultFolders().forEach { out.put(JSONObject().put("path", it.absolutePath).put("builtin", true).put("exists", true)) }
+        customFolders(ctx).forEach { out.put(JSONObject().put("path", it).put("builtin", false).put("exists", File(it).isDirectory)) }
         return out
+    }
+
+    /** Folder yang dipindai: bawaan + tambahan pengguna; folder di dalam folder lain dibuang supaya tidak dipindai dua kali. */
+    private fun roots(ctx: Context): List<File> {
+        val all = (defaultFolders() + customFolders(ctx).map { File(it) }).filter { try { it.isDirectory && it.canRead() } catch (_: Throwable) { false } }
+        val paths = all.map { try { it.canonicalPath } catch (_: Throwable) { it.absolutePath } }.distinct().sortedBy { it.length }
+        val keep = ArrayList<String>()
+        for (p in paths) if (keep.none { p == it || p.startsWith("$it/") }) keep.add(p)
+        return keep.map { File(it) }
     }
 
     private class Found(val path: String, val name: String, val size: Long, val mtime: Long) { var dur: Long = -1 }
@@ -107,7 +166,7 @@ object OfflineScan {
     fun scan(ctx: Context): JSONArray = synchronized(lock) {
         val found = ArrayList<Found>()
         val seen = HashSet<String>()
-        for (root in roots()) walk(root, 0, found, seen)
+        for (root in roots(ctx)) walk(root, 0, found, seen)
 
         val cached = loadIndex(ctx)
         val todo = ArrayList<Found>()
@@ -137,7 +196,6 @@ object OfflineScan {
             val name = f.name
             if (f.isDirectory) {
                 if (name.startsWith(".")) continue
-                if (depth == 0 && name == "Android") continue
                 walk(f, depth + 1, out, seen)
             } else {
                 val ext = name.substringAfterLast('.', "").lowercase()
