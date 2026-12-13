@@ -1,4 +1,4 @@
-// Stremio V3: implementasi "video" yang memutar lewat player native KataKlik (LibVLC).
+// Stremio v2: implementasi "video" yang memutar lewat player native KataKlik (LibVLC).
 // Dipakai hanya di dalam aplikasi Android (objek window.StremioNative disuntikkan oleh WebView).
 // Antarmukanya meniru @stremio/stremio-video: on / dispatch / destroy + event propChanged, propValue, ended, error.
 var EventEmitter = require('eventemitter3');
