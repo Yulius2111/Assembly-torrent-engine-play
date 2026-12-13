@@ -1,10 +1,10 @@
-name: Extract ZIP dan Build Stremio v1
+name: Extract ZIP dan Build Stremio v2
 
 # Cara pakai:
 # 1. Taruh file ini di repo PRIVATE sebagai .github/workflows/blank.yml (sekali saja, lewat web GitHub).
-# 2. Upload ZIP (Stremio-v1.zip) ke ROOT repo. Workflow jalan otomatis:
+# 2. Upload ZIP (Stremio-v2.zip) ke ROOT repo. Workflow jalan otomatis:
 #    ZIP diekstrak -> source lama diganti -> ZIP dihapus dari repo -> UI web dibuild -> APK dibuild.
-# 3. APK ada di tab Releases (Stremio-v1.apk) dan Actions > Artifacts.
+# 3. APK ada di tab Releases (Stremio-v2.apk) dan Actions > Artifacts.
 # ZIP project lengkap (ada settings.gradle.kts) = source lama dibersihkan dulu.
 # ZIP update (hanya file yang berubah) = menimpa file yang sama. Folder .github di dalam ZIP diabaikan.
 
@@ -79,6 +79,13 @@ jobs:
             git push -q origin "HEAD:${GITHUB_REF_NAME}"
           fi
 
+      - name: Buang sisa file build Maglev (Gradle Groovy menimpa .kts)
+        run: |
+          # build.gradle / settings.gradle Groovy dipilih Gradle lebih dulu daripada versi .kts dan meminta AGP 8.13.
+          rm -f build.gradle settings.gradle app/build.gradle
+          git rm -q --cached --ignore-unmatch build.gradle settings.gradle app/build.gradle || true
+          ls
+
       - name: Cek struktur project
         run: |
           test -f settings.gradle.kts || { echo "settings.gradle.kts tidak ada. Upload ZIP project lengkap dulu."; exit 1; }
@@ -137,17 +144,17 @@ jobs:
       - name: Siapkan APK
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/release/*.apk out/Stremio-v1.apk
+          cp app/build/outputs/apk/release/*.apk out/Stremio-v2.apk
           ls -la out
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Stremio-v1-apk
-          path: out/Stremio-v1.apk
+          name: Stremio-v2-apk
+          path: out/Stremio-v2.apk
 
       - name: Release (unduh APK langsung)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1-build-${{ github.run_number }}
-          name: Stremio v1 build ${{ github.run_number }}
-          files: out/Stremio-v1.apk
+          tag_name: v2-build-${{ github.run_number }}
+          name: Stremio v2 build ${{ github.run_number }}
+          files: out/Stremio-v2.apk
