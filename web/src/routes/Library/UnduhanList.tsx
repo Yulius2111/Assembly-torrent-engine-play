@@ -3,7 +3,7 @@ import Icon from '@stremio/stremio-icons/react';
 import { removeUnduhan, useUnduhan } from 'stremio/common/unduhan';
 import styles from './UnduhanList.less';
 
-// Tab "Unduhan": magnet hasil geser-kanan, terbaru di atas. Ikon play diganti X merah (hapus dari daftar).
+// Antrean Unduhan: magnet hasil geser-kanan. Urutan dari atas = giliran diproses (yang baru masuk di paling bawah). Ikon play diganti X merah (hapus dari daftar).
 const UnduhanList = ({ quiet = false }: { quiet?: boolean }) => {
     const items = useUnduhan();
 
@@ -17,7 +17,7 @@ const UnduhanList = ({ quiet = false }: { quiet?: boolean }) => {
 
     if (items.length === 0) {
         if (quiet) return null;
-        return <div className={styles['empty']}>Belum ada unduhan. Geser sebuah stream ke kanan sampai lewat 65% untuk menyimpannya di sini.</div>;
+        return <div className={styles['empty']}>Belum ada unduhan. Geser sebuah stream ke kanan sampai lewat 50% untuk memasukkannya ke antrean.</div>;
     }
 
     return (

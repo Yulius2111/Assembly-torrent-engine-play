@@ -91,7 +91,10 @@ function NativeVideo() {
         set('time', args.time || 0);
         var si = args.seriesInfo || {};
         var hints = s.behaviorHints || {};
+        var art = window.__v3Art || {};
         var req = {
+            background: art.background || '',
+            logo: art.logo || '',
             title: args.mediaTitle || (hints && hints.filename) || 'Video',
             startMs: args.time > 3000 ? args.time : 0,
             season: si.season === undefined ? null : si.season,
@@ -157,8 +160,72 @@ function NativeVideo() {
 NativeVideo.manifest = MANIFEST;
 NativeVideo.ERROR = StremioVideo.ERROR;
 
+// Trailer (stream YouTube: ytId) tetap diputar oleh pemutar web bawaan Stremio (WebView) - ringan dan stabil,
+// tidak dibuka di player native (VLC). Semua stream lain (torrent / URL) diputar player native.
+var FORWARDED_EVENTS = ['propValue', 'propChanged', 'ended', 'error', 'implementationChanged', 'subtitlesTrackLoaded', 'extraSubtitlesTrackLoaded', 'extraSubtitlesTrackAdded'];
+
+function isTrailer(stream) {
+    return !!stream && typeof stream === 'object' && typeof stream.ytId === 'string' && stream.ytId.length > 0;
+}
+
+function HybridVideo() {
+    var events = new EventEmitter();
+    var native = new NativeVideo();
+    var web = null;
+    var active = native;
+    var destroyed = false;
+
+    function forward(impl) {
+        FORWARDED_EVENTS.forEach(function(name) {
+            impl.on(name, function() {
+                if (destroyed || active !== impl) return;
+                events.emit.apply(events, [name].concat(Array.prototype.slice.call(arguments)));
+            });
+        });
+    }
+
+    forward(native);
+
+    function select(next) {
+        if (next === active) return;
+        try { active.dispatch({ type: 'command', commandName: 'unload' }); } catch (_) { /* abaikan */ }
+        active = next;
+    }
+
+    this.on = function(name, fn) { events.on(name, fn); };
+
+    this.dispatch = function(action, options) {
+        if (destroyed || !action) return;
+        if (action.type === 'command' && action.commandName === 'load' && action.commandArgs) {
+            if (isTrailer(action.commandArgs.stream)) {
+                if (!web) {
+                    web = new StremioVideo();
+                    forward(web);
+                }
+                select(web);
+            } else {
+                select(native);
+            }
+        } else if (action.type === 'command' && action.commandName === 'destroy') {
+            this.destroy();
+            return;
+        }
+        active.dispatch(action, options);
+    };
+
+    this.destroy = function() {
+        destroyed = true;
+        try { native.destroy(); } catch (_) { /* abaikan */ }
+        try { if (web) web.destroy(); } catch (_) { /* abaikan */ }
+        events.removeAllListeners();
+    };
+}
+
+HybridVideo.manifest = MANIFEST;
+HybridVideo.ERROR = StremioVideo.ERROR;
+
 // Di luar aplikasi Android: pakai stremio-video asli.
 module.exports = (typeof window !== 'undefined' && window.StremioNative && typeof window.StremioNative.play === 'function') ?
-    NativeVideo
+    HybridVideo
     :
     StremioVideo;

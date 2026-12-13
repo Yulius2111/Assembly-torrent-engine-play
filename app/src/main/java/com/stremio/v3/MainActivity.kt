@@ -51,6 +51,27 @@ class MainActivity : ComponentActivity() {
         js("window.dispatchEvent(new CustomEvent('offlinefolders',{detail:$detail}))")
     }
 
+    /** Pemilih folder tujuan unduhan (Settings > Engine > Download Manager). Hasil dikirim sebagai event 'dlfolder'. */
+    private val dlFolderPicker = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
+        val detail = org.json.JSONObject()
+        if (uri == null) detail.put("cancelled", true)
+        else {
+            val path = OfflineScan.treeUriToPath(uri)
+            if (path == null) detail.put("error", "Folder ini tidak bisa dipakai sebagai tujuan unduhan.")
+            else {
+                com.gidic.app.DlPrefs.setDir(applicationContext, path)
+                detail.put("path", path)
+            }
+        }
+        js("window.dispatchEvent(new CustomEvent('dlfolder',{detail:$detail}))")
+    }
+
+    fun pickDownloadFolder() {
+        try { dlFolderPicker.launch(null) } catch (_: Throwable) {
+            js("window.dispatchEvent(new CustomEvent('dlfolder',{detail:{error:'Pemilih folder tidak tersedia.'}}))")
+        }
+    }
+
     fun pickFolder() {
         try { folderPicker.launch(null) } catch (_: Throwable) {
             js("window.dispatchEvent(new CustomEvent('offlinefolders',{detail:{error:'Pemilih folder tidak tersedia.'}}))")
@@ -67,9 +88,22 @@ class MainActivity : ComponentActivity() {
         if (m.startsWith("magnet:")) web.postDelayed({ web.evaluateJavascript("window.dispatchEvent(new CustomEvent('extopen',{detail:${org.json.JSONObject.quote(m)}}))", null) }, 1500)
     }
 
+    /** Ketuk notifikasi unduhan: buka halaman Unduhan di UI (logo unduhan), bukan layar engine. */
+    private fun openDownloadsPage(i: android.content.Intent?) {
+        if (i?.getBooleanExtra("open_downloads", false) != true) return
+        i.removeExtra("open_downloads")
+        web.postDelayed({
+            try {
+                web.evaluateJavascript("(function(){try{if(window.__extClose)window.__extClose();}catch(e){}location.hash='#/downloads';})()", null)
+            } catch (_: Throwable) {}
+        }, 350)
+    }
+
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         openMagnet(intent)
+        openDownloadsPage(intent)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -117,7 +151,7 @@ class MainActivity : ComponentActivity() {
         }
         web.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
-                if (!loaded) { loaded = true; splash.visibility = View.GONE; openMagnet(intent) }
+                if (!loaded) { loaded = true; splash.visibility = View.GONE; openMagnet(intent); openDownloadsPage(intent) }
             }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame) {

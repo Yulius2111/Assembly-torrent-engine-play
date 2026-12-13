@@ -117,7 +117,7 @@ const Detail = ({ entry, meta, addons, progress, onClose }: { entry: Entry, meta
                         :
                         null}
                     {playTarget ?
-                        <button className={`${styles['pill']} ${styles['pill-play']}`} onClick={() => playFile(playTarget, titleOf(playTarget))}>
+                        <button className={`${styles['pill']} ${styles['pill-play']}`} onClick={() => playFile(playTarget, titleOf(playTarget), { background: full?.background, logo: full?.logo })}>
                             <Icon className={styles['pill-icon']} name={'play'} />
                             {entry.kind === 'series' ? `Play S${pad(playTarget.season)} E${pad(playTarget.episode)}` : 'Play'}
                         </button>
@@ -191,11 +191,13 @@ type PanelProps = {
     onRefreshCovers: () => void,
     onAddFolder: () => void,
     onRemoveFolder: (path: string) => void,
+    onResetFolders: () => void,
 };
-const ControlPanel = ({ cfg, total, hidden, access, scanning, folders, onCfg, onScan, onAccess, onRefreshCovers, onAddFolder, onRemoveFolder }: PanelProps) => {
+const ControlPanel = ({ cfg, total, hidden, access, scanning, folders, onCfg, onScan, onAccess, onRefreshCovers, onAddFolder, onRemoveFolder, onResetFolders }: PanelProps) => {
     const [open, setOpen] = useState(false);   // daftar folder: default tersembunyi
     const builtin = folders.filter((f) => f.builtin);
     const custom = folders.filter((f) => !f.builtin);
+    const total_ = folders.length;
     return (
     <div className={styles['panel']}>
         <div className={styles['panel-title']}>Kontrol pustaka</div>
@@ -210,18 +212,21 @@ const ControlPanel = ({ cfg, total, hidden, access, scanning, folders, onCfg, on
             File di bawah 20 MB tidak pernah dipindai. Durasi yang tidak terbaca hanya dinilai dari ukuran.
         </div>
         <button className={styles['chead']} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-            <span>Folder yang dipindai ({builtin.length} bawaan + {custom.length} tambahan)</span>
+            <span>Folder yang dipindai ({total_})</span>
             <span className={styles['chead-toggle']}>{open ? 'Sembunyikan ▴' : 'Tampilkan ▾'}</span>
         </button>
         {open ?
             <div className={styles['fbox']}>
                 <div className={styles['panel-hint']}>
-                    Folder bawaan bersifat permanen: tidak terhapus dan tidak tertimpa saat kamu menambah folder. Folder tambahan dipindai bersama folder bawaan.
+                    Folder umum (Movies, Download, Unduhan, dll., termasuk kartu SD) ditambahkan otomatis. Semuanya bisa dihapus, dan folder lain bisa ditambah lewat Add.
                 </div>
-                <div className={styles['fsub']}>Bawaan (permanen)</div>
+                <div className={styles['fsub']}>Bawaan</div>
                 {builtin.length ? builtin.map((f) => (
-                    <div key={f.path} className={styles['frow']}><div className={styles['fpath']}>{shortPath(f.path)}</div><span className={styles['perm']}>permanen</span></div>
-                )) : <div className={styles['fpath']}>Tidak ada folder bawaan yang ditemukan di HP ini.</div>}
+                    <div key={f.path} className={styles['frow']}>
+                        <div className={styles['fpath']}>{shortPath(f.path)}</div>
+                        <button className={styles['button']} onClick={() => onRemoveFolder(f.path)}>Hapus</button>
+                    </div>
+                )) : <div className={styles['fpath']}>Tidak ada folder bawaan aktif.</div>}
                 <div className={styles['fsub']}>Tambahan</div>
                 {custom.length ? custom.map((f) => (
                     <div key={f.path} className={styles['frow']}>
@@ -234,6 +239,7 @@ const ControlPanel = ({ cfg, total, hidden, access, scanning, folders, onCfg, on
             null}
         <div className={styles['actions']}>
             <button className={styles['button']} onClick={onAddFolder}>+ Add folder</button>
+            <button className={styles['button']} onClick={onResetFolders}>Kembalikan bawaan</button>
         </div>
         <div className={styles['actions']}>
             {access ?
@@ -385,6 +391,10 @@ const OfflineView = () => {
         if (!access) { requestAccess(); return; }
         try { native().offlineAddFolder(); } catch (_) { setError('Gagal membuka pemilih folder'); }
     };
+    const resetFolders = () => {
+        try { native().offlineResetFolders(); } catch (_) { return; }
+        setFolders(readFolders());
+    };
     const removeFolder = (path: string) => {
         try { native().offlineRemoveFolder(path); } catch (_) { return; }
         setFolders(readFolders());
@@ -426,6 +436,7 @@ const OfflineView = () => {
                         onRefreshCovers={refreshCovers}
                         onAddFolder={addFolder}
                         onRemoveFolder={removeFolder}
+                        onResetFolders={resetFolders}
                     />
                     :
                     !access ?

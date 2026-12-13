@@ -34,8 +34,8 @@ const ExtPanel = ({ serie, onCount }: { serie: boolean, onCount: (counts: number
                 if (saving.current) {
                     const { name, info } = saving.current;
                     saving.current = null;
-                    addUnduhan({ title: 'Ext.to', description: `${name}\n${info}`, magnet: d.m, source: 'ext' });
-                    setStatus('Masuk ke Unduhan');
+                    const result = addUnduhan({ title: 'Ext.to', description: `${name}\n${info}`, magnet: d.m, source: 'ext' });
+                    setStatus(result === 'added' ? 'Masuk ke antrean Unduhan' : result === 'duplicate' ? 'Sudah ada di antrean / sedang diunduh' : 'Antrean penuh (maksimal 10)');
                     setTimeout(() => setStatus(''), 2500);
                 } else {
                     setStatus('');
@@ -126,6 +126,12 @@ const Parsed = ({ magnet }: { magnet: string }) => {
         }));
     };
     const queue = (f: any) => addUnduhan({ title: 'Ext.to', description: `${f.name}\n💾 ${size(f.size)}`, magnet, source: 'ext', fileIdx: f.i });
+    const queueMessage = (results: string[]) => {
+        const added = results.filter((r) => r === 'added').length;
+        const dup = results.filter((r) => r === 'duplicate').length;
+        const full = results.filter((r) => r === 'full').length;
+        return [added ? `${added} masuk ke antrean Unduhan` : '', dup ? `${dup} sudah ada` : '', full ? `${full} ditolak (antrean penuh, maksimal 10)` : ''].filter(Boolean).join(' · ') || 'Tidak ada yang ditambahkan';
+    };
     const episode = (f: any) => f.name.match(/s(\d+)\W?e(\d+)/i);
     const videos = (files || []).filter((f) => /\.(mkv|mp4|avi|m4v|ts|mov|webm)$/i.test(f.name));
     const episodes = videos.filter(episode).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
@@ -161,7 +167,7 @@ const Parsed = ({ magnet }: { magnet: string }) => {
                 {main ? <button style={bigPlay} onClick={() => play(main)}>▶ Play ({size(main.size)})</button> : null}
                 {main ?
                     <div style={{ marginTop: '0.7rem' }}>
-                        <button style={smallBtn} onClick={() => { queue(main); setStatus('Masuk ke Unduhan'); setTimeout(() => setStatus(''), 2500); }}>↓ Download</button>
+                        <button style={smallBtn} onClick={() => { setStatus(queueMessage([queue(main)])); setTimeout(() => setStatus(''), 2500); }}>↓ Download</button>
                     </div>
                     : null}
                 {status ? <p role={'status'} style={{ color: '#aaa' }}>{status}</p> : null}
@@ -189,10 +195,10 @@ const Parsed = ({ magnet }: { magnet: string }) => {
                 onClose={() => setDlOpen(false)}
                 onConfirm={() => {
                     const picked = episodes.filter((f) => checked.includes(f.i));
-                    picked.forEach(queue);
+                    const results = picked.map(queue);
                     setDlOpen(false);
-                    setStatus(`${picked.length} episode masuk ke Unduhan`);
-                    setTimeout(() => setStatus(''), 3000);
+                    setStatus(queueMessage(results));
+                    setTimeout(() => setStatus(''), 3500);
                 }}
             /> : null}
         </div>

@@ -127,6 +127,15 @@ const Player = () => {
     const [castDevicesMenuOpen, , closeCastDevicesMenu, toggleCastDevicesMenu] = useBinaryState(false);
     const metaItemContent = player.metaItem !== null && player.metaItem.type === 'Ready' ? player.metaItem.content : null;
 
+    // Layar loading player native meniru loading Stremio (background + logo judul): kirim gambarnya ke native.
+    React.useEffect(() => {
+        const art = { background: metaItemContent?.background || '', logo: metaItemContent?.logo || '' };
+        window.__v3Art = art;
+        try {
+            if (art.background || art.logo) window.StremioNative?.loadingArt?.(JSON.stringify(art));
+        } catch (_) { /* di luar app Android */ }
+    }, [metaItemContent?.background, metaItemContent?.logo]);
+
     const isEpg = (player.live ?? null) !== null;
     const currentEpgVideo = player.live?.currentProgram ?? null;
     const upcomingVideo = isEpg ? player.live?.nextProgram ?? null : player.nextVideo;

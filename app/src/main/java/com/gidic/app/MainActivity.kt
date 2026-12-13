@@ -234,6 +234,8 @@ fun KataKlikApp(activity: MainActivity) {
     var errTick by remember { mutableIntStateOf(0) }
     // true setelah video benar-benar main. Selama false: loading tiga titik tampil, seek bar/kontrol disembunyikan.
     var videoReady by remember { mutableStateOf(false) }
+    // true setelah buffer awal cukup dan video sedang dibuka: layar loading Stremio penuh (100%) sampai video main.
+    var bufDone by remember { mutableStateOf(false) }
     // Layar player (hitam + loading + info) tampil langsung begitu magnet diterima - tanpa layar Home di belakangnya.
     val showShell = inPlayer || adding || (fromUi && torr != null && playlistOpen)
 
@@ -529,6 +531,7 @@ fun KataKlikApp(activity: MainActivity) {
         videoReady = false
         preloading = false; preload = null
         current = null
+        LoadingArt.clear()
         if (fromUi) {
             PlayerBridge.closed(endPos, endLen, false)
             fromUi = false
@@ -941,6 +944,7 @@ fun KataKlikApp(activity: MainActivity) {
     // Video dipilih -> player muncul. Untuk torrent: preload dulu. Lalu lanjut dari posisi terakhir dan muat subtitle.
     LaunchedEffect(current, reloadTick) {
         val v = current
+        bufDone = false
         if (v != null) {
             while (!attached[0]) delay(16)
             val tf = v.torrFile
@@ -969,16 +973,8 @@ fun KataKlikApp(activity: MainActivity) {
                 try {
                     val job = scope.launch(Dispatchers.IO) { TorrApi.preload(v.torrHash, tf) }
                     delay(300)
-                    // Mesin VLC sudah hangat: buka video SEKARANG, paralel dengan preload (tidak menunggu bar Buffer penuh).
-                    // Titik loading tetap tampil sampai video benar-benar main.
-                    run {
-                        val st = if (extStartMs > 0) extStartMs.also { extStartMs = 0L } else prefs.getLong("pos:${v.path}", 0L)
-                        torrStart[0] = if (st > 3000) st - 3000 else 0L
-                        openRetries[0] = 0
-                        openMedia(v.uri, torrStart[0], true)
-                        if (st > 3000) Toast.makeText(ctx, "Lanjut dari ${fmtTime(st)}", Toast.LENGTH_SHORT).show()
-                        opened = true
-                    }
+                    // Layar loading Stremio tampil selama buffer terisi. Video dibuka SETELAH buffer cukup (lihat di bawah loop),
+                    // jadi begitu loading selesai video langsung main tanpa tersendat.
                     val t0 = System.currentTimeMillis()
                     var sawPreload = false
                     var fails = 0
@@ -1007,6 +1003,17 @@ fun KataKlikApp(activity: MainActivity) {
                         Toast.makeText(ctx, "TorrServer tidak merespons.", Toast.LENGTH_LONG).show()
                         closePlayer()
                         return@LaunchedEffect
+                    }
+                    // Buffer selesai: buka video sekarang dan langsung putar.
+                    run {
+                        val st = if (extStartMs > 0) extStartMs.also { extStartMs = 0L } else prefs.getLong("pos:${v.path}", 0L)
+                        torrStart[0] = if (st > 3000) st - 3000 else 0L
+                        openRetries[0] = 0
+                        preloading = false
+                        bufDone = true
+                        openMedia(v.uri, torrStart[0], true)
+                        if (st > 3000) Toast.makeText(ctx, "Lanjut dari ${fmtTime(st)}", Toast.LENGTH_SHORT).show()
+                        opened = true
                     }
                 } finally {
                     if (current == null || current == v) { preloading = false; preload = null }
@@ -1364,6 +1371,18 @@ fun KataKlikApp(activity: MainActivity) {
             ) {
                 Video(Modifier.fillMaxSize())
                 Box(Modifier.fillMaxSize()) {
+                    // Layar loading asli Stremio (background + judul berdenyut yang makin terang sesuai buffer).
+                    // Menggantikan titik loading bawaan; hilang (fade) begitu video benar-benar main.
+                    AnimatedVisibility(visible = !videoReady, enter = fadeIn(tween(120)), exit = fadeOut(tween(350))) {
+                        val c = cacheCfg
+                        val pre = if (c != null) (c.bytes * c.preloadPct.coerceIn(0, 100) / 100).coerceAtLeast(1L) else 0L
+                        val loadProg = when {
+                            bufDone -> 1f                                                        // buffer sudah cukup, video sedang dibuka
+                            c != null && pre > 0 -> (fillAhead.toFloat() / pre).coerceIn(0f, 1f)
+                            else -> 0f
+                        }
+                        StremioLoading(progress = loadProg, fallbackTitle = videoName)
+                    }
                     Box(
                         Modifier.fillMaxSize()
                             .pointerInput(Unit) {
@@ -1459,10 +1478,6 @@ fun KataKlikApp(activity: MainActivity) {
                             fallbackLabel = addMsg,
                             modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 8.dp)
                         )
-                    }
-                    // Loading tiga titik: hilang begitu video benar-benar bisa diputar.
-                    if (!videoReady) {
-                        DotsLoading(Modifier.align(Alignment.Center), dot = 12.dp)
                     }
                     if (current == null) {
                         Box(

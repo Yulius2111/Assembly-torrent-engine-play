@@ -28,7 +28,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 enum class DlState(val label: String) { QUEUED("Queued"), DOWNLOADING("Downloading"), PAUSED("Paused"), COMPLETED("Completed"), CANCELED("Canceled"), FAILED("Failed") }
 
-class DlItem(val id: Long, val url: String, val name: String, val total: Long, val dest: File, val torrHash: String? = null) {
+class DlItem(
+    val id: Long, val url: String, val name: String, val total: Long, val dest: File, val torrHash: String? = null,
+    /** Id item dari antrean UI (hash atau hash:fileIdx) dan semua kunci penanda (hash, id, "n:nama") untuk sorotan hijau di UI. */
+    val uiId: String? = null, val keys: Set<String> = emptySet()
+) {
     var state by mutableStateOf(DlState.QUEUED)
     var downloaded by mutableStateOf(0L)
     var speed by mutableStateOf(0.0)          // byte per detik
@@ -52,12 +56,51 @@ fun fmtEta(sec: Long): String = when {
     else -> "${sec / 3600}h ${(sec % 3600) / 60}m"
 }
 
+/** Pengaturan Download Manager: folder tujuan, jalan di latar belakang. */
+object DlPrefs {
+    private const val P = "dl_settings"
+    private fun p(ctx: Context) = ctx.applicationContext.getSharedPreferences(P, Context.MODE_PRIVATE)
+
+    /** Folder pilihan pengguna; null = pakai bawaan (Download/KlikTorrentEngine). */
+    fun dir(ctx: Context): String? = p(ctx).getString("dir", null)?.takeIf { it.isNotBlank() }
+    fun setDir(ctx: Context, path: String?) { p(ctx).edit().apply { if (path.isNullOrBlank()) remove("dir") else putString("dir", path) }.apply() }
+
+    /** Jalankan unduhan di latar belakang (service latar depan + wake lock). Bawaan: nyala. */
+    fun background(ctx: Context): Boolean = p(ctx).getBoolean("bg", true)
+    fun setBackground(ctx: Context, on: Boolean) { p(ctx).edit().putBoolean("bg", on).apply() }
+}
+
 object DownloadCenter {
-    const val MAX_ITEMS = 5
+    const val MAX_ITEMS = 10
     const val MAX_ACTIVE = 2
 
-    /** Item terbaru di index 0 (paling atas). Diubah hanya dari thread utama. */
+    /**
+     * Urutan antrian: item baru masuk di BAWAH, yang paling ATAS diproses lebih dulu. Selesai / dihapus / dibatalkan =
+     * slot kosong terisi item di bawahnya (naik satu per satu sampai habis). Diubah hanya dari thread utama.
+     */
     val items = mutableStateListOf<DlItem>()
+
+    /** Kunci item UI yang sedang diperiksa engine (sudah diambil dari antrean UI, belum jadi item). Supaya sorotan tidak hilang di antaranya. */
+    private val pendingKeys = HashMap<String, Int>()
+
+    /** true selama antrean UI masih berisi item menunggu: service latar tetap hidup walau belum ada unduhan aktif. */
+    @Volatile var keepAlive = false
+
+    private fun live(d: DlItem) = d.state == DlState.QUEUED || d.state == DlState.DOWNLOADING || d.state == DlState.PAUSED
+
+    /** Semua kunci penanda untuk item yang masih di antrian / diunduh / dijeda (+ yang sedang diperiksa). Dibaca UI untuk sorotan hijau. */
+    fun liveKeys(): Set<String> {
+        val out = HashSet<String>()
+        synchronized(pendingKeys) { out.addAll(pendingKeys.keys) }
+        for (d in items.toList()) if (live(d)) out.addAll(d.keys)
+        return out
+    }
+
+    /** Dipanggil penyuap antrean SEBELUM item dihapus dari antrean UI; dilepas lagi oleh [enqueueFromUi]. Dihitung per kunci (bisa dipakai dua item sekaligus). */
+    fun markPending(keys: Collection<String>) { synchronized(pendingKeys) { for (k in keys) pendingKeys[k] = (pendingKeys[k] ?: 0) + 1 } }
+    fun unmarkPending(keys: Collection<String>) {
+        synchronized(pendingKeys) { for (k in keys) { val n = (pendingKeys[k] ?: 0) - 1; if (n <= 0) pendingKeys.remove(k) else pendingKeys[k] = n } }
+    }
     private val main = Handler(Looper.getMainLooper())
     private var nextId = 1L
     private const val UA = "Mozilla/5.0 (Linux; Android) KlikTorrentEngine/6.2"
@@ -122,7 +165,8 @@ object DownloadCenter {
         } finally { c.disconnect() }
     }
 
-    private fun destDir(ctx: Context): File {
+    /** Folder bawaan: Download/KlikTorrentEngine (cadangan: folder data app). */
+    fun defaultDir(ctx: Context): File {
         try {
             @Suppress("DEPRECATION")
             val d = File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "KlikTorrentEngine")
@@ -131,6 +175,19 @@ object DownloadCenter {
             return d
         } catch (_: Exception) {}
         return (ctx.getExternalFilesDir(null) ?: ctx.filesDir).also { it.mkdirs() }
+    }
+
+    /** Folder tujuan unduhan: pilihan pengguna (Pengaturan > Download Manager) bila bisa ditulis, kalau tidak folder bawaan. */
+    fun destDir(ctx: Context): File {
+        DlPrefs.dir(ctx)?.let { p ->
+            try {
+                val d = File(p)
+                d.mkdirs()
+                val t = File(d, ".w"); t.writeText("1"); t.delete()
+                return d
+            } catch (_: Exception) {}
+        }
+        return defaultDir(ctx)
     }
 
     private fun uniqueFile(dir: File, name: String): File {
@@ -175,18 +232,21 @@ object DownloadCenter {
     /** Tambah file-file torrent (hasil checkMagnet) ke antrian. Mengembalikan pesan error bila ada file yang tidak muat. Thread utama. */
     fun addTorrentFiles(ctx: Context, info: TorrInfo, files: List<TorrFile>): String? {
         var added = 0
+        var dup = 0
         for (f in files) {
+            val u = TorrApi.streamUrl(info.hash, f)
+            if (items.any { live(it) && it.url == u }) { dup++; continue }   // sudah ada di antrian: tolak, jangan dobel
             if (items.size >= MAX_ITEMS) break
             val dest = uniqueFile(destDir(ctx), clean(f.name))
-            items.add(0, DlItem(nextId++, TorrApi.streamUrl(info.hash, f), f.name, f.length, dest, info.hash))
+            items.add(DlItem(nextId++, u, f.name, f.length, dest, info.hash))
             added++
         }
         if (added == 0) {
             if (!holds(info.hash)) TorrApi.dropAsync(info.hash)
-            return "Antrian penuh (maksimal $MAX_ITEMS). Hapus salah satu dulu."
+            return if (dup > 0) "Sudah ada di antrian." else "Antrian penuh (maksimal $MAX_ITEMS). Hapus salah satu dulu."
         }
         pump(ctx.applicationContext)
-        return if (added < files.size) "Hanya $added dari ${files.size} file yang muat di antrian." else null
+        return if (added + dup < files.size) "Hanya $added dari ${files.size} file yang muat di antrian." else null
     }
 
     private fun releaseTorrent(it: DlItem) {
@@ -196,9 +256,10 @@ object DownloadCenter {
 
     /** Tambah ke atas antrian. Thread utama. */
     fun add(ctx: Context, url: String, meta: Meta): String? {
+        if (items.any { live(it) && it.url == url.trim() }) return "Sudah ada di antrian."
         if (items.size >= MAX_ITEMS) return "Antrian penuh (maksimal $MAX_ITEMS). Hapus salah satu dulu."
         val it = DlItem(nextId++, url.trim(), meta.name, meta.total, uniqueFile(destDir(ctx), meta.name))
-        items.add(0, it)
+        items.add(it)
         pump(ctx.applicationContext)
         return null
     }
@@ -247,16 +308,20 @@ object DownloadCenter {
     /** Jumlah unduhan yang sedang jalan atau antre (dipakai penyuap antrean UI Stremio). Thread utama. */
     fun busyCount(): Int = items.count { it.state == DlState.QUEUED || it.state == DlState.DOWNLOADING }
 
-    /** Tambah file torrent dari antrean UI. Batas 5 item tidak menolak: item selesai terlama dibuang dulu. Thread utama. */
-    private fun addForced(app: Context, info: TorrInfo, files: List<TorrFile>) {
-        var k = items.size - 1
-        while (items.size + files.size > MAX_ITEMS && k >= 0) {
-            val d = items[k]
-            if (d.state == DlState.COMPLETED || d.state == DlState.CANCELED || d.state == DlState.FAILED) items.removeAt(k)
-            k--
+    /** Tambah file torrent dari antrean UI. Batas 10 item tidak menolak: item selesai terlama (paling atas) dibuang dulu. File yang sudah ada di antrian dilewati (anti dobel). Thread utama. */
+    private fun addForced(app: Context, info: TorrInfo, files: List<TorrFile>, uiId: String?, keys: Set<String>) {
+        val fresh = files.filter { f -> val u = TorrApi.streamUrl(info.hash, f); items.none { live(it) && it.url == u } }
+        if (fresh.isEmpty()) {
+            if (!holds(info.hash)) TorrApi.dropAsync(info.hash)
+            return
         }
-        for (f in files) {
-            items.add(0, DlItem(nextId++, TorrApi.streamUrl(info.hash, f), f.name, f.length, uniqueFile(destDir(app), clean(f.name)), info.hash))
+        var k = 0
+        while (items.size + fresh.size > MAX_ITEMS && k < items.size) {
+            val d = items[k]
+            if (d.state == DlState.COMPLETED || d.state == DlState.CANCELED || d.state == DlState.FAILED) items.removeAt(k) else k++
+        }
+        for (f in fresh) {
+            items.add(DlItem(nextId++, TorrApi.streamUrl(info.hash, f), f.name, f.length, uniqueFile(destDir(app), clean(f.name)), info.hash, uiId, keys))
         }
         pump(app)
     }
@@ -266,10 +331,10 @@ object DownloadCenter {
         val d = DlItem(nextId++, "", clean(name.ifBlank { "Torrent" }), 0L, File(destDir(app), clean(name.ifBlank { "Torrent" })))
         d.state = DlState.FAILED
         d.error = msg
-        items.add(0, d)
+        items.add(d)
         while (items.size > MAX_ITEMS) {
-            val k = items.indexOfLast { it.state == DlState.COMPLETED || it.state == DlState.CANCELED || it.state == DlState.FAILED }
-            if (k <= 0) break
+            val k = items.indexOfFirst { it.state == DlState.COMPLETED || it.state == DlState.CANCELED || it.state == DlState.FAILED }
+            if (k < 0 || k >= items.size - 1) break
             items.removeAt(k)
         }
     }
@@ -278,7 +343,7 @@ object DownloadCenter {
      * Dari antrean Unduhan di UI Stremio: tambah magnet ke TorrServer, pilih file (fileIdx dari UI, kalau tidak ada = semua file video),
      * lalu masukkan ke antrian engine. Dipanggil dari thread mana pun; [onDone] dipanggil di thread utama.
      */
-    fun enqueueFromUi(ctx: Context, magnet: String, name: String, fileIdx: Int?, onDone: () -> Unit) {
+    fun enqueueFromUi(ctx: Context, magnet: String, name: String, fileIdx: Int?, uiId: String?, keys: Set<String>, onDone: () -> Unit) {
         val app = ctx.applicationContext
         Thread {
             try {
@@ -288,29 +353,32 @@ object DownloadCenter {
                 if (pick.isEmpty()) pick = playableFiles(info.files)
                 if (pick.isEmpty()) pick = info.files.maxByOrNull { it.length }?.let { listOf(it) } ?: emptyList()
                 if (pick.isEmpty()) throw Exception("Torrent tidak punya file.")
-                main.post { addForced(app, info, pick); onDone() }
+                main.post { addForced(app, info, pick, uiId, keys); unmarkPending(keys); onDone() }
             } catch (e: Exception) {
-                main.post { addFailed(app, name, e.message ?: "Gagal"); onDone() }
+                main.post { unmarkPending(keys); addFailed(app, name, e.message ?: "Gagal"); onDone() }
             }
         }.start()
     }
 
     fun hasWork(): Boolean = items.any { it.state == DlState.QUEUED || it.state == DlState.DOWNLOADING }
 
-    /** Jalankan item antrian dari paling bawah (tertua), maksimal 2 aktif. Thread utama. */
+    /** Service latar depan perlu hidup: ada unduhan jalan/antre, atau antrean UI masih menunggu. */
+    fun needsService(): Boolean = hasWork() || keepAlive
+
+    /** Jalankan item antrian dari paling ATAS ke bawah, maksimal 2 aktif: slot kosong diisi item di bawahnya, naik satu per satu. Thread utama. */
     fun pump(app: Context) {
         var active = items.count { it.state == DlState.DOWNLOADING }
-        var i = items.size - 1
-        while (active < MAX_ACTIVE && i >= 0) {
+        var i = 0
+        while (active < MAX_ACTIVE && i < items.size) {
             val it = items[i]
             if (it.state == DlState.QUEUED) {
                 it.state = DlState.DOWNLOADING
                 active++
                 Thread { run(app, it) }.start()
             }
-            i--
+            i++
         }
-        if (hasWork()) DownloadService.start(app)
+        if (needsService()) DownloadService.start(app)
     }
 
     private fun run(app: Context, it: DlItem) {
@@ -386,7 +454,7 @@ class DownloadService : Service() {
 
     private val tick = object : Runnable {
         override fun run() {
-            if (!DownloadCenter.hasWork()) { stopSelf(); return }
+            if (!DownloadCenter.needsService() || !DlPrefs.background(this@DownloadService)) { stopSelf(); return }
             notify(build())
             handler.postDelayed(this, 1000)
         }
@@ -441,11 +509,17 @@ class DownloadService : Service() {
         val total = active.sumOf { it.total }
         val done = active.sumOf { it.downloaded }
         val pct = if (total > 0) ((done * 100) / total).toInt().coerceIn(0, 100) else 0
-        val title = "Download ${active.size} aktif" + if (queued > 0) " · $queued antre" else ""
-        val text = "${fmtRate(speed)} · $pct% · ${fmtMB(done)} / ${fmtMB(total)} MB"
+        val idle = active.isEmpty() && queued == 0
+        val title = if (idle) "Antrian unduhan menunggu" else "Download ${active.size} aktif" + if (queued > 0) " · $queued antre" else ""
+        val text = if (idle) "Menunggu giliran diproses…" else "${fmtRate(speed)} · $pct% · ${fmtMB(done)} / ${fmtMB(total)} MB"
         val lines = active.joinToString("\n") { "${it.name.take(28)}  ${it.percent}%  ${fmtRate(it.speed)}  ETA ${fmtEta(it.etaSec)}" }
+        // Ketuk notifikasi = buka UI Stremio di halaman Unduhan (logo unduhan, progres), bukan layar engine KataKlik.
         val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            this, 0,
+            Intent(this, com.stremio.v3.MainActivity::class.java)
+                .setAction("com.stremio.v3.OPEN_DOWNLOADS")
+                .putExtra("open_downloads", true)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
         )
         return NotificationCompat.Builder(this, CHANNEL)
@@ -465,6 +539,7 @@ class DownloadService : Service() {
         private const val NOTIF_ID = 4107
 
         fun start(ctx: Context) {
+            if (!DlPrefs.background(ctx)) return   // "Run in background" dimatikan: tanpa service latar depan
             try { ContextCompat.startForegroundService(ctx, Intent(ctx, DownloadService::class.java)) } catch (_: Exception) {}
         }
     }

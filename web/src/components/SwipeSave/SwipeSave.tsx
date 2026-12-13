@@ -3,7 +3,7 @@ import classNames from 'classnames';
 import Icon from '@stremio/stremio-icons/react';
 import styles from './SwipeSave.less';
 
-const THRESHOLD = 0.65;
+const THRESHOLD = 0.5;
 
 type Props = {
     children: React.ReactNode,
@@ -13,7 +13,7 @@ type Props = {
     onSave: () => void,
 };
 
-// Geser ke kanan; lewat 65% lebar => onSave() dipanggil, lalu isi kembali ke posisi normal.
+// Geser ke kanan; lewat 50% lebar => onSave() dipanggil (masuk antrean), lalu isi kembali ke posisi normal.
 const SwipeSave = ({ children, disabled = false, saved = false, label = 'Download', onSave }: Props) => {
     const rootRef = useRef<HTMLDivElement>(null);
     const gesture = useRef({ x: 0, y: 0, id: -1, active: false, decided: false, swiping: false });

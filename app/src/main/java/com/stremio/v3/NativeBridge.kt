@@ -31,6 +31,8 @@ class NativeBridge(activity: Activity) {
             val start = j.optLong("startMs", 0L)
             val hash = j.optString("infoHash", "").trim()
             val url = j.optString("url", "").trim()
+            // Gambar layar loading ala Stremio (background + logo judul) dari halaman player web.
+            com.gidic.app.LoadingArt.set(j.optString("background", ""), j.optString("logo", ""), title)
             val i = Intent(act, com.gidic.app.MainActivity::class.java).setAction(Intent.ACTION_VIEW)
             i.putExtra("from_ui", true).putExtra("title", title)
             if (start > 0) i.putExtra("position", start.toInt())
@@ -65,6 +67,15 @@ class NativeBridge(activity: Activity) {
         } catch (t: Throwable) {
             PlayerBridge.error("Gagal memutar: ${t.message}")
         }
+    }
+
+    /** Pembaruan gambar loading bila metadata (background / logo) baru tiba setelah player native dibuka. */
+    @JavascriptInterface
+    fun loadingArt(json: String) {
+        try {
+            val j = JSONObject(json)
+            com.gidic.app.LoadingArt.update(j.optString("background", ""), j.optString("logo", ""))
+        } catch (_: Throwable) {}
     }
 
     /** Buka layar engine (menu titik tiga KataKlik yang dipindah ke Settings): downloads | server | settings | vocab. */
@@ -131,6 +142,13 @@ class NativeBridge(activity: Activity) {
         act.runOnUiThread { try { act.pickFolder() } catch (_: Throwable) {} }
     }
 
+    /** Kembalikan folder bawaan yang pernah dihapus. */
+    @JavascriptInterface
+    fun offlineResetFolders() {
+        val act = ref.get() ?: return
+        try { OfflineScan.resetDefaults(act.applicationContext) } catch (_: Throwable) {}
+    }
+
     @JavascriptInterface
     fun offlineRemoveFolder(path: String) {
         val act = ref.get() ?: return
@@ -144,10 +162,73 @@ class NativeBridge(activity: Activity) {
         val a = JSONArray()
         for (d in com.gidic.app.DownloadCenter.items.toList()) {
             a.put(JSONObject().put("id", d.id.toString()).put("name", d.name).put("state", d.state.name).put("label", d.state.label)
-                .put("total", d.total).put("downloaded", d.downloaded).put("speed", d.speed).put("eta", d.etaSec).put("error", d.error))
+                .put("total", d.total).put("downloaded", d.downloaded).put("speed", d.speed).put("eta", d.etaSec).put("error", d.error)
+                .put("hash", d.torrHash ?: ""))
         }
         a.toString()
     } catch (_: Throwable) { "[]" }
+
+    /** JSON array kunci item yang masih di antrian / diunduh / dijeda (hash, hash:fileIdx, "n:nama"): dasar sorotan hijau & penolak duplikat di UI. */
+    @JavascriptInterface
+    fun dlKeys(): String = try { JSONArray(com.gidic.app.DownloadCenter.liveKeys().toList()).toString() } catch (_: Throwable) { "[]" }
+
+    // ---- Pengaturan Download Manager (Settings > Engine) ----
+    /** JSON: {dir, defaultDir, custom, background, batteryIgnored, batterySupported}. */
+    @JavascriptInterface
+    fun dlSettings(): String = try {
+        val a = ref.get() ?: throw IllegalStateException()
+        val app = a.applicationContext
+        val custom = com.gidic.app.DlPrefs.dir(app)
+        val pm = app.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+        val ignored = if (android.os.Build.VERSION.SDK_INT >= 23) pm.isIgnoringBatteryOptimizations(app.packageName) else true
+        JSONObject().put("dir", com.gidic.app.DownloadCenter.destDir(app).absolutePath)
+            .put("defaultDir", com.gidic.app.DownloadCenter.defaultDir(app).absolutePath)
+            .put("custom", custom != null)
+            .put("background", com.gidic.app.DlPrefs.background(app))
+            .put("batteryIgnored", ignored)
+            .put("batterySupported", android.os.Build.VERSION.SDK_INT >= 23)
+            .toString()
+    } catch (_: Throwable) { "{}" }
+
+    /** Pilih folder tujuan unduhan. Hasil: event 'dlfolder' {path | cancelled | error}. */
+    @JavascriptInterface
+    fun dlPickFolder() {
+        val act = ref.get() as? MainActivity ?: return
+        act.runOnUiThread { try { act.pickDownloadFolder() } catch (_: Throwable) {} }
+    }
+
+    /** Kembali ke folder bawaan (Download/KlikTorrentEngine). */
+    @JavascriptInterface
+    fun dlResetFolder() {
+        val act = ref.get() ?: return
+        com.gidic.app.DlPrefs.setDir(act.applicationContext, null)
+    }
+
+    @JavascriptInterface
+    fun dlSetBackground(on: Boolean) {
+        val act = ref.get() ?: return
+        com.gidic.app.DlPrefs.setBackground(act.applicationContext, on)
+        // Nyalakan / matikan service latar sesuai pilihan.
+        act.runOnUiThread { try { com.gidic.app.DownloadCenter.pump(act.applicationContext) } catch (_: Throwable) {} }
+    }
+
+    /** Periksa optimasi baterai: minta pengecualian bila belum, selain itu buka daftar pengaturan baterai. */
+    @JavascriptInterface
+    fun dlBatteryRequest() {
+        val act = ref.get() ?: return
+        act.runOnUiThread {
+            try {
+                val pm = act.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+                if (android.os.Build.VERSION.SDK_INT >= 23 && !pm.isIgnoringBatteryOptimizations(act.packageName)) {
+                    act.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${act.packageName}")))
+                } else {
+                    act.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                }
+            } catch (_: Throwable) {
+                try { act.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (_: Throwable) {}
+            }
+        }
+    }
 
     private fun dl(id: String, f: (android.content.Context, com.gidic.app.DlItem) -> Unit) {
         val act = ref.get() ?: return

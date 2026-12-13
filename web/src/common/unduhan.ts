@@ -13,7 +13,6 @@ export type UnduhanItem = {
 
 const KEY = 'v3Unduhan';
 const EVENT = 'v3unduhan';
-const SAVED_KEY = 'v3UnduhanSaved';   // jejak permanen (tidak ikut terhapus saat item diambil Download Manager)
 
 const read = (): UnduhanItem[] => {
     try {
@@ -33,38 +32,37 @@ const write = (items: UnduhanItem[]) => {
     window.dispatchEvent(new Event(EVENT));
 };
 
-const readSaved = (): string[] => {
-    try {
-        const parsed = JSON.parse(localStorage.getItem(SAVED_KEY) || '[]');
-        return Array.isArray(parsed) ? parsed : [];
-    } catch (_) {
-        return [];
-    }
-};
-
-const markSaved = (keys: string[]) => {
-    try {
-        const merged = Array.from(new Set([...keys, ...readSaved()])).slice(0, 1500);
-        localStorage.setItem(SAVED_KEY, JSON.stringify(merged));
-    } catch (_) {
-        // abaikan
-    }
-};
-
 export const magnetHash = (magnet: string): string => {
     const match = /xt=urn:btih:([^&]+)/i.exec(magnet);
     return match ? match[1].toLowerCase() : magnet;
 };
 
-// Item baru selalu di paling atas; magnet yang sama dipindah ke atas, tidak dobel.
-export const addUnduhan = (item: Omit<UnduhanItem, 'id' | 'addedAt'>) => {
+// Kunci penanda sebuah item: hash torrent, id (hash + file) dan nama baris Ext ("n:nama"). Dipakai untuk sorotan hijau & anti dobel.
+const keysOf = (item: { id?: string, magnet: string, description?: string }): string[] => {
+    const keys = [magnetHash(item.magnet)];
+    if (item.id) keys.push(item.id.toLowerCase());
+    const first = String(item.description || '').split('\n')[0];
+    if (first) keys.push('n:' + first);
+    return keys;
+};
+
+export const MAX_ANTREAN = 10;
+
+export type AddResult = 'added' | 'duplicate' | 'full';
+
+// Item baru masuk di paling BAWAH antrean; Download Manager mengambil yang paling ATAS.
+// Magnet yang sudah ada di antrean atau sedang diunduh DITOLAK (satu saja, tanpa dobel).
+export const addUnduhan = (item: Omit<UnduhanItem, 'id' | 'addedAt'>): AddResult => {
     // Satu torrent bisa berisi banyak episode: id = hash + indeks file supaya tidak saling menimpa.
     const id = magnetHash(item.magnet) + (item.fileIdx !== undefined && item.fileIdx !== null ? ':' + item.fileIdx : '');
-    const items = read().filter((existing) => existing.id !== id);
-    items.unshift({ ...item, id, addedAt: Date.now() });
-    // Catat permanen: hash torrent, id (hash+file) dan nama baris Ext, supaya sorotan hijau tetap ada setelah item diproses.
-    markSaved([magnetHash(item.magnet), id, 'n:' + String(item.description || '').split('\n')[0]]);
+    const items = read();
+    if (items.some((existing) => existing.id.toLowerCase() === id.toLowerCase())) return 'duplicate';
+    if (nativeKeys().has(id.toLowerCase())) return 'duplicate';
+    // Batas total antrean (menunggu + sedang diunduh) = 10.
+    if (items.length + nativeActiveCount() >= MAX_ANTREAN) return 'full';
+    items.push({ ...item, id, addedAt: Date.now() });
     write(items);
+    return 'added';
 };
 
 export const removeUnduhan = (id: string) => {
@@ -85,16 +83,49 @@ export const useUnduhan = (): UnduhanItem[] => {
     return items;
 };
 
-// Himpunan penanda "sudah masuk Unduhan" (permanen); dipakai untuk sorotan hijau pada daftar stream.
+// Kunci item yang masih di antrean UI (menunggu giliran).
+const queueKeys = (): string[] => read().flatMap((item) => keysOf(item));
+
+// Kunci item yang masih di antrian / sedang diunduh / dijeda di Download Manager engine (kosong di luar aplikasi).
+function nativeKeys(): Set<string> {
+    try {
+        const raw = (window as any).StremioNative?.dlKeys?.();
+        const parsed = raw ? JSON.parse(raw) : [];
+        return new Set<string>(Array.isArray(parsed) ? parsed.map((k: unknown) => String(k)) : []);
+    } catch (_) {
+        return new Set<string>();
+    }
+}
+
+function nativeActiveCount(): number {
+    try {
+        const raw = (window as any).StremioNative?.dlList?.();
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed.filter((d: any) => d && (d.state === 'QUEUED' || d.state === 'DOWNLOADING' || d.state === 'PAUSED')).length : 0;
+    } catch (_) {
+        return 0;
+    }
+}
+
+// Himpunan penanda untuk sorotan hijau pada daftar stream: ada di antrean UI ATAU sedang di Download Manager.
+// Begitu tidak ada di antrean / unduhan selesai / dihapus / dibatalkan, sorotan hilang sendiri.
 export const useSavedIds = (): Set<string> => {
-    const [saved, setSaved] = useState<Set<string>>(() => new Set(readSaved()));
+    const compute = () => new Set<string>([...queueKeys(), ...nativeKeys()]);
+    const [saved, setSaved] = useState<Set<string>>(compute);
     useEffect(() => {
-        const update = () => setSaved(new Set(readSaved()));
+        const update = () => setSaved((prev) => {
+            const next = compute();
+            if (prev.size === next.size && [...next].every((k) => prev.has(k))) return prev;
+            return next;
+        });
+        update();
         window.addEventListener(EVENT, update);
         window.addEventListener('storage', update);
+        const timer = window.setInterval(update, 1500);   // status Download Manager berubah di sisi native
         return () => {
             window.removeEventListener(EVENT, update);
             window.removeEventListener('storage', update);
+            window.clearInterval(timer);
         };
     }, []);
     return saved;
@@ -115,14 +146,14 @@ export const magnetFromStream = (stream: any): string | null => {
     return null;
 };
 
-// Jembatan ke engine native: Download Manager mengambil item PALING BAWAH (tertua) dari daftar ini, lalu item itu dihapus.
-// Native memanggil __v3DlTake() tiap kali engine punya slot kosong (maksimal 2 unduhan berjalan).
+// Jembatan ke engine native: Download Manager mengambil item PALING ATAS dari daftar ini, lalu item itu dihapus
+// (yang di bawahnya naik mengisi). Native mengintip lewat localStorage tiap kali engine punya slot kosong (maksimal 2 unduhan berjalan).
 (window as any).__v3DlTake = (): string => {
     const items = read();
     if (items.length === 0) return '';
-    const last = items[items.length - 1];
-    write(items.slice(0, -1));
-    return JSON.stringify(last);
+    const first = items[0];
+    write(items.slice(1));
+    return JSON.stringify(first);
 };
 
 // ---- Progres Download Manager (engine native), dibaca tiap detik selama halaman terbuka ----

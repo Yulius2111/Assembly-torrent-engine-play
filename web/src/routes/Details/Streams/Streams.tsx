@@ -50,14 +50,16 @@ const ReadyStreams = ({ groups, showAddonName, playerType, downloadsEnabled, vid
     const toast = useToast();
     const savedIds = useSavedIds();
     const saveToUnduhan = (stream: Stream, addonName: string, magnet: string) => {
-        addUnduhan({
+        const result = addUnduhan({
             title: stream.name || addonName,
             description: stream.description || '',
             magnet,
             source: addonName,
             fileIdx: typeof (stream as any).fileIdx === 'number' ? (stream as any).fileIdx : null,
         });
-        toast.show({ type: 'success', title: 'Masuk ke Unduhan', timeout: 2500 });
+        if (result === 'added') toast.show({ type: 'success', title: 'Masuk ke antrean Unduhan', timeout: 2500 });
+        else if (result === 'duplicate') toast.show({ type: 'info', title: 'Sudah ada di antrean / sedang diunduh', timeout: 2500 });
+        else toast.show({ type: 'error', title: 'Antrean penuh (maksimal 10)', timeout: 2500 });
     };
     return (
         <React.Fragment>

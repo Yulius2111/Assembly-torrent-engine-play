@@ -18,7 +18,8 @@ import java.util.concurrent.Executors
 
 /**
  * Pustaka lokal (tab Offline): memindai folder video di HP.
- * Default: daftar folder film/unduhan umum (DEFAULT_INTERNAL / DEFAULT_SD); pengguna bisa menambah folder lewat tombol Add.
+ * Default: folder film/unduhan umum di penyimpanan internal DAN kartu SD (dicocokkan tanpa peduli huruf besar/kecil);
+ * semuanya bisa dihapus pengguna (tidak ada yang permanen), dan bisa ditambah lewat tombol Add.
  *
  * Hemat: hasil pindai (path, ukuran, tanggal ubah, durasi) disimpan di filesDir/offline_index.json.
  * Pindai berikutnya hanya membaca daftar file (murah); durasi hanya dihitung untuk file BARU atau yang berubah.
@@ -65,17 +66,24 @@ object OfflineScan {
     /** Folder bawaan (relatif terhadap akar penyimpanan internal). Dipindai otomatis bila ada. */
     val DEFAULT_INTERNAL = listOf(
         "Movies", "Movie", "Films", "Film", "Bioskop", "Sinema", "Nonton", "Videos", "Video",
-        "Download", "Downloads", "Unduhan", "Media/Video",
+        "Download", "Downloads", "Unduhan", "Unduh", "Media/Video",
+        "Series", "TV Series", "Anime", "Drama",
         "ADM", "1DM", "UCDownloads", "Opera/downloads", "Opera/unduhan",
+        "Telegram/Telegram Video", "Download/Telegram",
         "Android/data/com.android.chrome/files/Download",
         "Download/Browser", "Unduhan/Browser", "Unduhan/Film", "Download/Film"
     )
 
-    /** Folder bawaan di kartu SD / penyimpanan eksternal (/storage/XXXX-XXXX/...). */
-    val DEFAULT_SD = listOf("Movies", "Film", "Bioskop", "Video", "Download", "Unduhan")
+    /** Folder bawaan di kartu SD / penyimpanan eksternal (/storage/XXXX-XXXX/...): nama umum yang sama dengan internal. */
+    val DEFAULT_SD = listOf(
+        "Movies", "Movie", "Films", "Film", "Bioskop", "Sinema", "Nonton", "Videos", "Video",
+        "Download", "Downloads", "Unduhan", "Unduh", "Series", "TV Series", "Anime", "Drama",
+        "Telegram/Telegram Video", "Download/Telegram"
+    )
 
     private const val PREFS = "offline_folders"
     private const val KEY_CUSTOM = "custom"
+    private const val KEY_REMOVED = "removed"   // folder bawaan yang dihapus pengguna
 
     private fun internalRoot(): File? = try { Environment.getExternalStorageDirectory() } catch (_: Throwable) { null }
 
@@ -83,13 +91,45 @@ object OfflineScan {
         File("/storage").listFiles()?.filter { it.isDirectory && it.name != "emulated" && it.name != "self" && it.canRead() } ?: emptyList()
     } catch (_: Throwable) { emptyList() }
 
-    /** Folder bawaan yang benar-benar ada di HP ini. */
-    fun defaultFolders(): List<File> {
-        val out = ArrayList<File>()
-        internalRoot()?.let { r -> for (n in DEFAULT_INTERNAL) out.add(File(r, n)) }
-        for (sd in sdRoots()) for (n in DEFAULT_SD) out.add(File(sd, n))
-        return out.filter { try { it.isDirectory } catch (_: Throwable) { false } }
+    /** Cocokkan nama folder tanpa peduli huruf besar/kecil: "movie" di kartu SD cocok dengan "Movie" / "Movies" di daftar. */
+    private fun matchIn(root: File, names: List<String>, out: MutableList<File>) {
+        val kids = try { root.listFiles() } catch (_: Throwable) { null }
+        for (n in names) {
+            val top = n.substringBefore('/')
+            val rest = if (n.contains('/')) n.substringAfter('/') else ""
+            val dir = kids?.firstOrNull { it.isDirectory && it.name.equals(top, ignoreCase = true) } ?: File(root, top)
+            out.add(if (rest.isEmpty()) dir else File(dir, rest))
+        }
     }
+
+    /** Semua folder bawaan yang benar-benar ada di HP ini (internal + semua kartu SD), termasuk yang sudah dihapus pengguna. */
+    private fun allDefaultFolders(): List<File> {
+        val out = ArrayList<File>()
+        internalRoot()?.let { matchIn(it, DEFAULT_INTERNAL, out) }
+        for (sd in sdRoots()) matchIn(sd, DEFAULT_SD, out)
+        val seen = HashSet<String>()
+        return out.filter { try { it.isDirectory } catch (_: Throwable) { false } }.filter { seen.add(it.absolutePath.lowercase()) }
+    }
+
+    fun removedDefaults(ctx: Context): List<String> = try {
+        val arr = JSONArray(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_REMOVED, "[]"))
+        (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotEmpty() }
+    } catch (_: Throwable) { emptyList() }
+
+    private fun saveRemoved(ctx: Context, list: List<String>) {
+        val arr = JSONArray()
+        list.distinct().forEach { arr.put(it) }
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_REMOVED, arr.toString()).apply()
+    }
+
+    /** Folder bawaan yang masih aktif (belum dihapus pengguna). */
+    fun defaultFolders(ctx: Context): List<File> {
+        val removed = removedDefaults(ctx)
+        return allDefaultFolders().filter { it.absolutePath !in removed }
+    }
+
+    /** Kembalikan semua folder bawaan yang pernah dihapus. */
+    fun resetDefaults(ctx: Context) = saveRemoved(ctx, emptyList())
 
     fun customFolders(ctx: Context): List<String> = try {
         val arr = JSONArray(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_CUSTOM, "[]"))
@@ -102,8 +142,17 @@ object OfflineScan {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_CUSTOM, arr.toString()).apply()
     }
 
-    fun addCustomFolder(ctx: Context, path: String) = saveCustom(ctx, customFolders(ctx) + path)
-    fun removeCustomFolder(ctx: Context, path: String) = saveCustom(ctx, customFolders(ctx).filter { it != path })
+    /** Tambah folder. Bila itu folder bawaan yang pernah dihapus, cukup diaktifkan lagi. */
+    fun addCustomFolder(ctx: Context, path: String) {
+        if (path in removedDefaults(ctx)) saveRemoved(ctx, removedDefaults(ctx).filter { it != path })
+        else if (allDefaultFolders().none { it.absolutePath == path }) saveCustom(ctx, customFolders(ctx) + path)
+    }
+
+    /** Hapus folder dari daftar pindai: folder tambahan dibuang, folder bawaan dicatat sebagai "dihapus" (tidak ada yang permanen). */
+    fun removeCustomFolder(ctx: Context, path: String) {
+        saveCustom(ctx, customFolders(ctx).filter { it != path })
+        if (allDefaultFolders().any { it.absolutePath == path }) saveRemoved(ctx, removedDefaults(ctx) + path)
+    }
 
     /** Alamat folder hasil pemilih folder (SAF) -> path file biasa (butuh akses semua file). Null bila tidak dikenali. */
     fun treeUriToPath(uri: Uri): String? = try {
@@ -117,14 +166,14 @@ object OfflineScan {
     /** Daftar folder untuk UI: [{path, builtin, exists}]. */
     fun foldersJson(ctx: Context): JSONArray {
         val out = JSONArray()
-        defaultFolders().forEach { out.put(JSONObject().put("path", it.absolutePath).put("builtin", true).put("exists", true)) }
+        defaultFolders(ctx).forEach { out.put(JSONObject().put("path", it.absolutePath).put("builtin", true).put("exists", true)) }
         customFolders(ctx).forEach { out.put(JSONObject().put("path", it).put("builtin", false).put("exists", File(it).isDirectory)) }
         return out
     }
 
     /** Folder yang dipindai: bawaan + tambahan pengguna; folder di dalam folder lain dibuang supaya tidak dipindai dua kali. */
     private fun roots(ctx: Context): List<File> {
-        val all = (defaultFolders() + customFolders(ctx).map { File(it) }).filter { try { it.isDirectory && it.canRead() } catch (_: Throwable) { false } }
+        val all = (defaultFolders(ctx) + customFolders(ctx).map { File(it) }).filter { try { it.isDirectory && it.canRead() } catch (_: Throwable) { false } }
         val paths = all.map { try { it.canonicalPath } catch (_: Throwable) { it.absolutePath } }.distinct().sortedBy { it.length }
         val keep = ArrayList<String>()
         for (p in paths) if (keep.none { p == it || p.startsWith("$it/") }) keep.add(p)

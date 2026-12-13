@@ -179,7 +179,7 @@ export const PROGRESS_EVENT = PROG_EVENT;
 export const progressRatio = (p?: Progress): number => (p && p.dur && p.dur > 0 && p.pos ? Math.min(1, Math.max(0, p.pos / p.dur)) : 0);
 
 // Putar file lokal lewat player yang sudah ada (NativeBridge.play dengan URL loopback).
-export const playFile = (file: { path: string, name: string }, title: string): boolean => {
+export const playFile = (file: { path: string, name: string }, title: string, art?: { background?: string | null, logo?: string | null }): boolean => {
     const native = (window as any).StremioNative;
     if (!native) return false;
     const prog = readProgress()[file.path];
@@ -201,6 +201,8 @@ export const playFile = (file: { path: string, name: string }, title: string): b
     native.play(JSON.stringify({
         url: `${window.location.origin}/localfile?p=${encodeURIComponent(file.path)}`,
         title,
+        background: art?.background || '',
+        logo: art?.logo || '',
         startMs: resume,
     }));
     return true;
