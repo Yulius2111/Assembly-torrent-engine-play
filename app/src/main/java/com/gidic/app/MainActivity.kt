@@ -220,7 +220,7 @@ fun KataKlikApp(activity: MainActivity) {
     var torrViewed by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var preloading by remember { mutableStateOf(false) }
     var preload by remember { mutableStateOf<TorrInfo?>(null) }
-    var statusVisible by remember { mutableStateOf(true) }
+    var statusVisible by remember { mutableStateOf(s.showPreload) }
     var cacheCfg by remember { mutableStateOf<CacheCfg?>(null) }
     var fillBehind by remember { mutableLongStateOf(0L) }
     var fillAhead by remember { mutableLongStateOf(0L) }
@@ -237,7 +237,8 @@ fun KataKlikApp(activity: MainActivity) {
     // true setelah buffer awal cukup dan video sedang dibuka: layar loading Stremio penuh (100%) sampai video main.
     var bufDone by remember { mutableStateOf(false) }
     // Layar player (hitam + loading + info) tampil langsung begitu magnet diterima - tanpa layar Home di belakangnya.
-    val showShell = inPlayer || adding || (fromUi && torr != null && playlistOpen)
+    // Dibuka dari UI (fromUi): layar player (cover) tampil sejak frame pertama, jadi layar Home / tempel magnet tidak pernah terlihat.
+    val showShell = inPlayer || adding || fromUi
 
     // ---------- State player ----------
     var playing by remember { mutableStateOf(false) }
@@ -1479,15 +1480,7 @@ fun KataKlikApp(activity: MainActivity) {
                             modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 8.dp)
                         )
                     }
-                    if (current == null) {
-                        Box(
-                            Modifier.align(Alignment.TopEnd).padding(8.dp).size(40.dp).clickable {
-                                if (adding) cancelAdd()
-                                else { endTorrent(); if (fromUi) { PlayerBridge.closed(0L, 0L, false); fromUi = false; activity.finish() } }
-                            },
-                            contentAlignment = Alignment.Center
-                        ) { CloseIcon(Color(0xB3FFFFFF)) }
-                    }
+                    // Tombol X saat memuat dihapus: keluar lewat tombol Back (lihat BackHandler).
                     Row(Modifier.align(Alignment.TopEnd).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (current != null && s.showTools) {
                             // Satu tombol "Setting": buka subtitle, posisi, ukuran, track audio, dekode, layar, preload

@@ -45,6 +45,10 @@ const routesRegexp = {
         regexp: /^\/downloads$/,
         urlParamsNames: []
     },
+    offline: {
+        regexp: /^\/offline$/,
+        urlParamsNames: []
+    },
     settings: {
         regexp: /^\/settings$/,
         urlParamsNames: []

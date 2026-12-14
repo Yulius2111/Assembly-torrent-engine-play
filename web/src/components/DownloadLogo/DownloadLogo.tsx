@@ -6,13 +6,14 @@ let counter = 0;
 
 type Props = {
     size?: string,
+    className?: string,
 };
 
 // Logo Unduhan: SVG inline kecil (menggantikan logo PNG).
-const DownloadLogo = ({ size = '2rem' }: Props) => {
+const DownloadLogo = ({ size = '2rem', className }: Props) => {
     const [id] = useState(() => 'dlLogoGrad' + (counter++));
     return (
-    <svg width={size} height={size} viewBox={'0 0 24 24'} style={{ display: 'block' }} aria-hidden={'true'}>
+    <svg className={className} width={size} height={size} viewBox={'0 0 24 24'} style={{ display: 'block' }} aria-hidden={'true'}>
         <defs>
             <linearGradient id={id} x1={'0'} y1={'1'} x2={'1'} y2={'0'}>
                 <stop offset={'0'} stopColor={'#3b3bdb'} />

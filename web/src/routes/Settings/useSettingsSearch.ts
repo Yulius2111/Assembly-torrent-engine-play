@@ -159,6 +159,7 @@ const useSettingsSearch = (query: string, groups: SettingsGroup[], profile: Prof
         };
 
         return groups.flatMap((group) => group.pages.flatMap((page) => {
+            if (page.href) return [];
             const standalone = page.id === PAGES.HELP || page.id === PAGES.SHORTCUTS;
             const crumb = standalone || group.label === page.label ? page.label : `${group.label} › ${page.label}`;
             const pageCrumb = standalone ? t('SETTINGS_SEARCH_PAGE') : group.label;

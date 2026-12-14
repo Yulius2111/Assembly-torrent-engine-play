@@ -14,6 +14,7 @@ const Intro = require('./Intro');
 const { default: UserProfiles } = require('./UserProfiles');
 const { default: ManageProfiles } = require('./ManageProfiles');
 const { default: Downloads } = require('./Downloads');
+const { default: Offline } = require('./Offline');
 
 module.exports = {
     Addons,
@@ -30,4 +31,5 @@ module.exports = {
     UserProfiles,
     ManageProfiles,
     Downloads,
+    Offline,
 };

@@ -74,6 +74,8 @@ const Parsed = ({ magnet }: { magnet: string }) => {
     const [meta, setMeta] = useState<any>(null);
     const [files, setFiles] = useState<any[] | null>(null);
     const [status, setStatus] = useState('Mengambil daftar file dari torrent (mencari peer)...');
+    // Begitu magnet / file diketuk: cover (background + logo) langsung tampil; engine bekerja di belakang sampai player native muncul.
+    const [launching, setLaunching] = useState(false);
     const params = new URLSearchParams(magnet.slice(magnet.indexOf('?') + 1));
     const hash = (params.get('xt') || '').split(':').pop() || '';
     const dn = params.get('dn') || 'Torrent';
@@ -85,7 +87,17 @@ const Parsed = ({ magnet }: { magnet: string }) => {
             if (d.t === 'perr') setStatus(d.text);
         };
         const previous = (window as any).__stremioNative;
-        (window as any).__stremioNative = { event: (e: any) => setStatus(e.type === 'started' ? '' : e.text || e.message || '') };
+        (window as any).__stremioNative = {
+            event: (e: any) => {
+                if (e.type === 'closed') setLaunching(false);
+                else if (e.type === 'error') { setLaunching(false); setStatus(e.message || e.text || ''); }
+                else if (e.type === 'started') setStatus('');
+                else if (e.type === 'status') setStatus(e.text || '');
+            },
+        };
+        // Pemutar native menutup dirinya dan app kembali tampil: cover selalu dilepas (jaring pengaman bila event 'closed' terlewat).
+        const onVisible = () => { if (document.visibilityState === 'visible') setLaunching(false); };
+        document.addEventListener('visibilitychange', onVisible);
         window.addEventListener('ext', onExt);
         native().stop();
         native().extFiles(magnet);
@@ -100,28 +112,34 @@ const Parsed = ({ magnet }: { magnet: string }) => {
             if (hit) setMeta((await get(`meta/${type}/${hit.id}`)).meta);
         };
         load().catch(() => null);
-        return () => { window.removeEventListener('ext', onExt); (window as any).__stremioNative = previous; };
+        return () => { window.removeEventListener('ext', onExt); document.removeEventListener('visibilitychange', onVisible); (window as any).__stremioNative = previous; };
     }, []);
 
     const [lastFile, setLastFile] = useState(() => recall('extFile:' + hash));
     const play = (f: any) => {
         remember('extFile:' + hash, String(f.i));
         setLastFile(String(f.i));
-        setStatus('Menghubungkan ke torrent...');
+        setStatus('');
+        setLaunching(true);
         native().play(JSON.stringify({
             infoHash: hash.toLowerCase(),
             fileIdx: f.i,
             title: f.name,
+            background: meta?.background || '',
+            logo: meta?.logo || '',
             trackers: [...params.getAll('tr'), 'udp://tracker.opentrackr.org:1337/announce', 'udp://open.demonii.com:1337/announce'],
         }));
     };
     const [dlOpen, setDlOpen] = useState(false);
     const [checked, setChecked] = useState<number[]>([]);
     const direct = () => {
-        setStatus('Menghubungkan ke torrent...');
+        setStatus('');
+        setLaunching(true);
         native().play(JSON.stringify({
             infoHash: hash.toLowerCase(),
             title: dn,
+            background: meta?.background || '',
+            logo: meta?.logo || '',
             trackers: [...params.getAll('tr'), 'udp://tracker.opentrackr.org:1337/announce', 'udp://open.demonii.com:1337/announce'],
         }));
     };
@@ -155,6 +173,7 @@ const Parsed = ({ magnet }: { magnet: string }) => {
 
     return (
         <div style={{ maxWidth: '45rem', margin: '0 auto', padding: '1.5rem 0.5rem', color: '#fff' }}>
+            {launching ? <LaunchCover background={meta?.background} logo={meta?.logo} title={meta?.name || dn} /> : null}
             {meta?.background ? <img src={meta.background} alt={''} style={{ width: '100%', borderRadius: '1rem' }} /> : null}
             <div style={{ textAlign: 'center', padding: '1rem' }}>
                 {meta?.logo ? <img src={meta.logo} alt={meta.name} style={{ maxWidth: '70%', maxHeight: '7rem' }} /> : <h2>{meta?.name || dn}</h2>}
@@ -204,6 +223,18 @@ const Parsed = ({ magnet }: { magnet: string }) => {
         </div>
     );
 };
+
+// Cover pemuatan (meniru loading Stremio): background redup + logo / judul berdenyut. Tanpa tombol apa pun; keluar lewat tombol Back.
+const LaunchCover = ({ background, logo, title }: { background?: string, logo?: string, title: string }) => (
+    <div style={{ position: 'fixed', inset: 0, zIndex: 10001, background: '#000', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <style>{'@keyframes v3LaunchPulse{0%{opacity:.4;transform:scale(1)}50%{opacity:1;transform:scale(1.05)}100%{opacity:.4;transform:scale(1)}}'}</style>
+        {background ? <img src={background} alt={''} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', opacity: 0.6 }} /> : null}
+        {logo ?
+            <img src={logo} alt={''} style={{ position: 'relative', maxWidth: '15rem', maxHeight: '15rem', animation: 'v3LaunchPulse 2s infinite' }} />
+            :
+            <div style={{ position: 'relative', maxWidth: '70%', textAlign: 'center', fontSize: '1.9rem', fontWeight: 700, color: '#fff', animation: 'v3LaunchPulse 2s infinite' }}>{title}</div>}
+    </div>
+);
 
 const DownloadPopup = ({ episodes, meta, episode, checked, setChecked, onClose, onConfirm }: any) => {
     const title = (f: any) => {

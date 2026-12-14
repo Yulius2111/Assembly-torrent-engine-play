@@ -53,6 +53,12 @@ html:not(.active-slider-within) {
             background: transparent;
         }
 
+        // Lapisan transparan penangkap ketukan untuk trailer (di atas video, di bawah control bar).
+        &.tap-layer {
+            background: transparent;
+            -webkit-tap-highlight-color: transparent;
+        }
+
         &.background-layer {
             .image {
                 width: var(--dynamic-viewport-width);

@@ -24,3 +24,11 @@ Build: upload `Stremio-v1.zip` ke root repo (workflow `.github/workflows/blank.y
 - Logo Unduhan sekarang tampil di semua halaman (bug id gradient SVG yang kembar di halaman tersembunyi diperbaiki).
 - Penanda hijau "sudah masuk Unduhan" disimpan permanen (tidak hilang saat item diproses Download Manager).
 - Library > Offline: detail film/serial meniru halaman detail utama (background, logo, tahun, durasi, rating IMDb, deskripsi Show More, Trailer, Play, genre, cast, thumbnail episode) lewat add-on terpasang. Panel kontrol bisa digulir; daftar folder disembunyikan secara default (Tampilkan/Sembunyikan); folder bawaan permanen.
+
+## Pembaruan UI (navigasi, torrent, Unduhan)
+
+- Tab bawah: Board, Discover, Library, **Offline** (ikon folder; terisi saat aktif, garis saat tidak), **Unduhan** (pojok kanan bawah, ikon unduhan). Calendar kini tab kedua di atas halaman Library (Library | Calendar). Addons dipindah ke **Settings → Addons**.
+- Ikon Unduhan di kiri atas dihapus; search bar memanjang sampai tepi kiri.
+- Magnet/torrent: UI player Stremio disembunyikan (hanya trailer yang memakainya). Ketuk magnet langsung menampilkan cover (background + logo) dan engine bekerja di belakang; tombol X dihapus (pakai Back). Panel info torrent dan tombol Setting tersembunyi secara bawaan (aktifkan lewat ⋮ di player).
+- Unduhan: tekan lama item → mode multi-pilih dengan tombol **Pilih semua** dan **Hapus** di paling atas.
+- Trailer: ketuk sekali menampilkan seek bar, lalu hilang otomatis.

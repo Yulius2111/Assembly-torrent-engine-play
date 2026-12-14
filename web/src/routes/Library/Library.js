@@ -11,24 +11,13 @@ const { useProfile, useNotifications, useOnScrollToBottom, withCoreSuspender } =
 const { default: toPath } = require('stremio-router/toPath');
 const { DelayedRenderer, Image, MainNavBars, LibItem } = require('stremio/components');
 const { default: Placeholder } = require('./Placeholder');
-const { default: SegmentedControl } = require('stremio/components/SegmentedControl');
-const { default: OfflineList } = require('./OfflineList');
+const { default: LibraryTabs } = require('./LibraryTabs');
 const { readLibraryPrefs } = require('stremio/common/libraryPrefs');
 const useLibrary = require('./useLibrary');
 const useSelectableInputs = require('./useSelectableInputs');
 const styles = require('./styles');
 
 const SCROLL_TO_BOTTOM_TRESHOLD = 400;
-const LIBRARY_TABS = [
-    { value: 'library', label: 'Library' },
-    { value: 'offline', label: 'Offline' }
-];
-const readTab = () => {
-    try {
-        const saved = sessionStorage.getItem('v3LibTab');
-        return LIBRARY_TABS.some((tab) => tab.value === saved) ? saved : 'library';
-    } catch (_) { return 'library'; }
-};
 
 function withModel(Library) {
     const LibraryWithModel = () => {
@@ -67,13 +56,7 @@ const Library = ({ model }) => {
     const [library, loadNextPage] = useLibrary(model, urlParams, queryParams);
     const [typeSelect, , hasNextPage] = useSelectableInputs(library);
     const scrollContainerRef = React.useRef(null);
-    const [tab, setTab] = React.useState(readTab);
-    const onTabSelect = React.useCallback((value) => {
-        setTab(value);
-        try { sessionStorage.setItem('v3LibTab', value); } catch (_) { return; }
-    }, []);
     const showTabs = model === 'library';
-    const activeTab = showTabs ? tab : 'library';
     // Tipe & urutan Library kini dipilih di Settings; diterapkan saat Library dibuka tanpa pilihan di URL.
     const prefsAppliedRef = React.useRef(false);
     React.useEffect(() => {
@@ -104,35 +87,19 @@ const Library = ({ model }) => {
     return (
         <MainNavBars className={styles['library-container']} route={model}>
             {
-                activeTab === 'library' && profile.auth === null ?
+                profile.auth === null ?
                     <Placeholder />
                     :
                     <div className={styles['library-content']}>
                         {
                             showTabs ?
                                 <div className={styles['selectable-inputs-container']}>
-                                    <SegmentedControl
-                                        className={styles['library-tabs']}
-                                        options={LIBRARY_TABS}
-                                        value={tab}
-                                        ariaLabel={'Library'}
-                                        stretch={true}
-                                        onSelect={onTabSelect}
-                                    />
+                                    <LibraryTabs className={styles['library-tabs']} value={'library'} />
                                 </div>
                                 :
                                 null
                         }
                         {
-                            activeTab === 'offline' ?
-                                <OfflineList />
-                                :
-                                null
-                        }
-                        {
-                            activeTab !== 'library' ?
-                                null
-                                :
                             library.selected === null ?
                                 <DelayedRenderer delay={500}>
                                     <div className={styles['message-container']}>

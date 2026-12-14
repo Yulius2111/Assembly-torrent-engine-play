@@ -69,6 +69,12 @@ export const removeUnduhan = (id: string) => {
     write(read().filter((item) => item.id !== id));
 };
 
+// Hapus banyak item antrean sekaligus (satu kali tulis, satu kali pembaruan UI).
+export const removeUnduhanMany = (ids: string[]) => {
+    const drop = new Set(ids);
+    write(read().filter((item) => !drop.has(item.id)));
+};
+
 export const useUnduhan = (): UnduhanItem[] => {
     const [items, setItems] = useState<UnduhanItem[]>(read);
     useEffect(() => {

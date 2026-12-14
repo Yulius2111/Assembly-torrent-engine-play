@@ -91,7 +91,7 @@ const Hub = ({ groups, profile, streamingServer, query, results, onQueryChange, 
                                     <Button
                                         key={page.id}
                                         className={styles['row']}
-                                        href={`#/settings/${page.id}`}
+                                        href={page.href ?? `#/settings/${page.id}`}
                                         title={page.label}
                                         data-page={page.id}
                                         onClick={onOpenPage}

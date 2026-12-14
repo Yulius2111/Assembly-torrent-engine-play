@@ -36,7 +36,7 @@ const Menu = ({ groups, profile, selected, query, onQueryChange, onNavigate }: P
                                 <Button
                                     key={page.id}
                                     className={classNames(styles['item'], { [styles['selected']]: page.id === selected })}
-                                    href={`#/settings/${page.id}`}
+                                    href={page.href ?? `#/settings/${page.id}`}
                                     title={page.label}
                                     aria-current={page.id === selected ? 'page' : undefined}
                                     onClick={onNavigate}

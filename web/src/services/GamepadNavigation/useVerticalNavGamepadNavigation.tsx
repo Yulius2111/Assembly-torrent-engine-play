@@ -5,8 +5,8 @@ import { useNavigate } from 'react-router';
 import useRouteFocused from 'stremio/common/useRouteFocused';
 import { useGamepad } from '../GamepadContext';
 
-const ROUTES = ['search', 'board', 'discover', 'library', 'calendar', 'addons', 'settings'];
-const PATHS = ['/search', '/', '/discover', '/library', '/calendar', '/addons', '/settings'];
+const ROUTES = ['search', 'board', 'discover', 'library', 'offline', 'downloads', 'settings'];
+const PATHS = ['/search', '/', '/discover', '/library', '/offline', '/downloads', '/settings'];
 
 const useVerticalGamepadNavigation = (_sectionRef: React.RefObject<HTMLElement>, currentRoute: string) => {
     const gamepad = useGamepad();

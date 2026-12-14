@@ -48,6 +48,12 @@ export default [
         element: <routes.Downloads />,
     },
     {
+        id: 'offline',
+        path: '/offline',
+        view: 1,
+        element: <routes.Offline />,
+    },
+    {
         id: 'metadetails',
         path: META_DETAILS_PATH,
         view: 2,

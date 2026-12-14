@@ -47,9 +47,13 @@
         color: var(--foreground-color-primary);
     }
 
+    // Logo Unduhan di kiri atas sudah pindah ke tab bawah, jadi search bar mengisi ruang kosong sampai ke tepi kiri.
     .search-bar {
         height: 3.25rem;
         width: 30rem;
+        flex: 0 1 30rem;
+        min-width: 0;
+        margin-left: 1rem;
     }
 
     .buttons-container {
@@ -165,6 +169,11 @@
 
         .logo-container {
             width: var(--horizontal-nav-bar-size);
+        }
+
+        .search-bar {
+            flex: 1 1 auto;
+            width: auto;
         }
 
         .buttons-container {

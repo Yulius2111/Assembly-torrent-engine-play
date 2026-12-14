@@ -13,6 +13,8 @@ type SettingsPage = {
     label: string,
     scope: string | null,
     scopeAvatar?: boolean,
+    // Halaman di luar Settings (mis. Addons): dibuka lewat href ini, bukan #/settings/<id>.
+    href?: string,
 };
 
 type SettingsGroup = {
@@ -30,6 +32,8 @@ const useSettingsPages = () => {
     const multi = (userProfiles?.length ?? 0) > 1;
     const canManageProfiles = profilesAvailable && profile.auth !== null && !profile.auth.user.parent_id;
     const profileName = currentProfile?.name ?? '';
+    // Addons dipindah ke Settings (tab bawah digantikan Unduhan). Disembunyikan untuk profil yang tidak boleh mengelola addon.
+    const canManageAddons = !(profilesAvailable && currentProfile?.canManageAddons === false);
 
     const groups = useMemo<SettingsGroup[]>(() => {
         const savedScope = () => {
@@ -48,6 +52,7 @@ const useSettingsPages = () => {
                     ...(profile.features.catalogWeights || profile.features.streamPresets ? [{ id: PAGES.CONTENT, icon: 'list', label: t('SETTINGS_CONTENT'), scope: syncedScope, scopeAvatar: multi }] : []),
                     { id: PAGES.PLAYER, icon: 'movies-outline', label: t('SETTINGS_NAV_PLAYER'), scope: savedScope(), scopeAvatar: multi },
                     { id: PAGES.INTEGRATIONS, icon: 'link', label: t('SETTINGS_NAV_INTEGRATIONS'), scope: syncedScope, scopeAvatar: multi },
+                    ...(canManageAddons ? [{ id: PAGES.ADDONS, icon: 'addons', label: t('ADDONS'), scope: null, href: '#/addons' }] : []),
                 ],
             },
             {
@@ -82,9 +87,10 @@ const useSettingsPages = () => {
                 ],
             }] : []),
         ];
-    }, [t, installed, platform.shell.active, platform.isMobile, profile.features.catalogWeights, profile.features.streamPresets, multi, profileName, canManageProfiles]);
+    }, [t, installed, platform.shell.active, platform.isMobile, profile.features.catalogWeights, profile.features.streamPresets, multi, profileName, canManageProfiles, canManageAddons]);
 
-    const pages = useMemo(() => groups.flatMap(({ pages }) => pages), [groups]);
+    // Halaman yang benar-benar dirender di Settings (tanpa tautan keluar seperti Addons).
+    const pages = useMemo(() => groups.flatMap(({ pages }) => pages).filter(({ href }) => !href), [groups]);
 
     const menuGroups = useMemo(() => {
         return groups

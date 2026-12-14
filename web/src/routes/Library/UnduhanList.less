@@ -17,6 +17,36 @@
         border-radius: var(--border-radius);
         background-color: var(--surface-background-color);
         cursor: pointer;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+
+        &.selecting {
+            grid-template-columns: auto minmax(0, 1fr);
+        }
+
+        &.checked {
+            outline: 2px solid var(--accent-background-color);
+            outline-offset: -2px;
+        }
+
+        .check {
+            flex: none;
+            display: grid;
+            place-items: center;
+            width: 1.5rem;
+            height: 1.5rem;
+            border-radius: 50%;
+            border: 2px solid var(--foreground-color-secondary);
+            font-size: 0.9rem;
+            font-weight: 700;
+            color: #fff;
+        }
+
+        &.checked .check {
+            background-color: var(--accent-background-color);
+            border-color: var(--accent-background-color);
+        }
 
         .info {
             min-width: 0;

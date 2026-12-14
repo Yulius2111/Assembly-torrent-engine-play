@@ -62,7 +62,7 @@ class NativeBridge(activity: Activity) {
                 return
             }
             act.runOnUiThread {
-                try { act.startActivity(i) } catch (t: Throwable) { PlayerBridge.error("Gagal membuka engine: ${t.message}") }
+                try { act.startActivity(i); act.overridePendingTransition(0, 0) } catch (t: Throwable) { PlayerBridge.error("Gagal membuka engine: ${t.message}") }
             }
         } catch (t: Throwable) {
             PlayerBridge.error("Gagal memutar: ${t.message}")

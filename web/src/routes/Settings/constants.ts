@@ -10,6 +10,7 @@ const PAGES = {
     SHORTCUTS: 'shortcuts',
     HELP: 'help',
     ENGINE: 'engine',
+    ADDONS: 'addons',
 };
 
 export {

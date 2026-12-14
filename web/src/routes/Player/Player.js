@@ -82,6 +82,12 @@ const Player = () => {
     const isTorrent = typeof player.selected?.stream.infoHash === 'string' ||
         player.selected?.stream.url?.startsWith('magnet:') === true;
     const streamingServerOffline = streamingServer.settings?.type === 'Err';
+    // Di app Android, trailer (YouTube) tetap diputar UI player web; semua stream lain (torrent / URL) diputar engine native.
+    // Untuk stream native, UI player Stremio disembunyikan: yang tampil hanya cover (background + logo) sampai engine native tampil.
+    const isNativeApp = typeof window.StremioNative?.play === 'function';
+    const isTrailer = typeof player.selected?.stream?.ytId === 'string' && player.selected.stream.ytId.length > 0;
+    const nativePlayback = isNativeApp && !isTrailer;
+    const trailerTouch = isNativeApp && isTrailer;
     const video = useVideo();
     const videoLoading = video.state.buffering || !video.state.loaded;
     const loadingStatisticsEnabled = settings.playerLoadingStatistics === true;
@@ -461,6 +467,14 @@ const Player = () => {
     }, [player.nextVideo, isEpg, handleNextVideoNavigation, profile.settings, cancelKeyboardSeek, nextVideo]);
 
     const onVideoClick = React.useCallback(() => {
+        if (trailerTouch) {
+            // Trailer di HP: ketuk satu kali = tampilkan seek bar (lihat posisi / durasi), lalu sembunyi otomatis seperti biasa.
+            // Jeda / putar lewat tombol di control bar.
+            setImmersedDebounced.cancel();
+            setImmersed(false);
+            setImmersedDebounced(true);
+            return;
+        }
         if (video.state.paused !== null && !consumePlaybackSpeedHoldClick()) {
             if (video.state.paused) {
                 onPlayRequestedDebounced();
@@ -468,7 +482,7 @@ const Player = () => {
                 onPauseRequestedDebounced();
             }
         }
-    }, [video.state.paused, consumePlaybackSpeedHoldClick, onPlayRequestedDebounced, onPauseRequestedDebounced]);
+    }, [trailerTouch, video.state.paused, consumePlaybackSpeedHoldClick, onPlayRequestedDebounced, onPauseRequestedDebounced]);
 
     const onVideoDoubleClick = React.useCallback(() => {
         onPlayRequestedDebounced.cancel();
@@ -1092,6 +1106,13 @@ const Player = () => {
                 onDoubleClick={onVideoDoubleClick}
             />
             {
+                trailerTouch ?
+                    // Pemutar YouTube bisa menelan sentuhan: lapisan transparan ini memastikan ketukan sampai ke player.
+                    <div className={classnames(styles['layer'], styles['tap-layer'])} onClick={onVideoClick} />
+                    :
+                    null
+            }
+            {
                 !video.state.loaded ?
                     <div className={classnames(styles['layer'], styles['background-layer'])}>
                         <img className={styles['image']} src={metaItemContent?.background} />
@@ -1106,7 +1127,7 @@ const Player = () => {
                         className={classnames(styles['layer'], styles['buffering-layer'])}
                         logo={metaItemContent?.logo}
                         progress={statistics.progress}
-                        statistics={loadingStatisticsEnabled && statisticsMenuAvailable && statistics.infoHash !== null ? statistics : null}
+                        statistics={!nativePlayback && loadingStatisticsEnabled && statisticsMenuAvailable && statistics.infoHash !== null ? statistics : null}
                     />
                     :
                     null
@@ -1126,190 +1147,197 @@ const Player = () => {
                     null
             }
             {
-                menusOpen ?
-                    <div className={styles['layer']} />
-                    :
+                nativePlayback ?
                     null
-            }
-            {
-                video.state.volume !== null && overlayHidden ?
-                    <VolumeChangeIndicator
-                        muted={video.state.muted}
-                        volume={video.state.volume}
-                    />
                     :
-                    null
+                    <React.Fragment>
+                        {
+                            menusOpen ?
+                                <div className={styles['layer']} />
+                                :
+                                null
+                        }
+                        {
+                            video.state.volume !== null && overlayHidden ?
+                                <VolumeChangeIndicator
+                                    muted={video.state.muted}
+                                    volume={video.state.volume}
+                                />
+                                :
+                                null
+                        }
+                        <ContextMenu on={[video.containerRef, bufferingRef, errorRef]} autoClose>
+                            <OptionsMenu
+                                className={classnames(styles['layer'], styles['menu-layer'])}
+                                stream={player?.selected?.stream}
+                                playbackDevices={playbackDevices}
+                                extraSubtitlesTracks={extraSubtitleTracks}
+                                selectedExtraSubtitlesTrackId={selectedExtraSubtitleTrackId}
+                            />
+                        </ContextMenu>
+                        <PlayerNavBar
+                            className={classnames(styles['layer'], styles['nav-bar-layer'])}
+                            title={player.title !== null ? player.title : ''}
+                            hdrInfo={video.state.hdrInfo}
+                            showClock={settings.showClockInPlayer}
+                            onMouseDown={onBarMouseDown}
+                        />
+                        {
+                            player.metaItem?.type === 'Ready' ?
+                                <SideDrawerButton
+                                    className={classnames(styles['layer'], styles['side-drawer-button-layer'], { [styles['hidden']]: sideDrawerOpen })}
+                                    onClick={toggleSideDrawer}
+                                />
+                                :
+                                null
+                        }
+                        <ControlBar
+                            ref={controlBarRef}
+                            className={classnames(styles['layer'], styles['control-bar-layer'])}
+                            paused={video.state.paused}
+                            time={keyboardSeekTime ?? video.state.time}
+                            duration={video.state.duration}
+                            buffered={video.state.buffered}
+                            volume={video.state.volume}
+                            muted={video.state.muted}
+                            playbackSpeed={video.state.playbackSpeed}
+                            subtitlesTracks={allSubtitleTracks}
+                            subtitlesLoading={subtitlesLoading}
+                            audioTracks={video.state.audioTracks}
+                            metaItem={player.metaItem}
+                            nextVideo={isEpg ? null : player.nextVideo}
+                            stream={player.selected !== null ? player.selected.stream : null}
+                            introOutro={player?.introOutro}
+                            statisticsAvailable={statisticsMenuAvailable}
+                            onPlayRequested={onPlayRequested}
+                            onPauseRequested={onPauseRequested}
+                            onNextVideoRequested={onNextVideoRequested}
+                            onMuteRequested={onMuteRequested}
+                            onUnmuteRequested={onUnmuteRequested}
+                            onVolumeChangeRequested={onVolumeChangeRequested}
+                            onSeekRequested={onSeekRequested}
+                            onToggleOptionsMenu={toggleOptionsMenu}
+                            shellCastSupported={shellCastSupported}
+                            onToggleCastDevicesMenu={toggleCastDevicesMenu}
+                            onToggleSubtitlesMenu={toggleSubtitlesMenu}
+                            onToggleAudioMenu={toggleAudioMenu}
+                            onToggleSpeedMenu={toggleSpeedMenu}
+                            videoScale={video.state.videoScale}
+                            videoScaleLabel={VIDEO_SCALE_LABELS[video.state.videoScale || 'contain']}
+                            live={livePlayback}
+                            liveTiming={video.state.live}
+                            seekable={canSeek}
+                            buffering={video.state.buffering || !video.state.loaded}
+                            onVideoScaleChanged={onVideoScaleChanged}
+                            onToggleStatisticsMenu={toggleStatisticsMenu}
+                            onToggleSideDrawer={toggleSideDrawer}
+                            buttonsMenuOpen={buttonsMenuOpen}
+                            onToggleButtonsMenu={toggleButtonsMenu}
+                            onMouseDown={onBarMouseDown}
+                            onTouchEnd={onContainerMouseLeave}
+                        />
+                        <Indicator
+                            className={classnames(styles['layer'], styles['indicator-layer'])}
+                            videoState={video.state}
+                            disabled={subtitlesMenuOpen || speedMenuOpen}
+                        />
+                        {
+                            nextVideoPopupOpen ?
+                                <NextVideoPopup
+                                    className={classnames(styles['layer'], styles['menu-layer'])}
+                                    metaItem={metaItemContent}
+                                    nextVideo={upcomingVideo}
+                                    isEpg={isEpg}
+                                    onDismiss={onDismissNextVideoPopup}
+                                    onNextVideoRequested={isEpg ? undefined : onNextVideoRequested}
+                                />
+                                :
+                                null
+                        }
+                        {
+                            introOutroPopupOpen ?
+                                <IntroOutroPopup
+                                    className={classnames(styles['layer'], styles['intro-outro-layer'])}
+                                    onClick={onIntroOutroButtonClicked}
+                                    onDismiss={onDismissIntroOutroPopup}
+                                    type={skipIntroOutroType}
+                                />
+                                :
+                                null
+                        }
+                        <Transition when={statisticsMenuOpen} name={'fade'}>
+                            <StatisticsMenu
+                                className={classnames(styles['layer'], styles['menu-layer'])}
+                                {...statistics}
+                            />
+                        </Transition>
+                        <Transition when={castDevicesMenuOpen} name={'fade'}>
+                            <CastDevicesMenu
+                                className={classnames(styles['layer'], styles['menu-layer'])}
+                                devices={castDevices}
+                                loading={castDevicesLoading}
+                                onDeviceSelected={onCastDeviceSelected}
+                            />
+                        </Transition>
+                        <Transition when={sideDrawerOpen} name={'slide-left'}>
+                            <SideDrawer
+                                className={classnames(styles['layer'], styles['side-drawer-layer'])}
+                                metaItem={metaItemContent}
+                                seriesInfo={player.seriesInfo}
+                                isEpg={isEpg}
+                                closeSideDrawer={closeSideDrawer}
+                                selected={player.selected?.streamRequest?.path?.id}
+                            />
+                        </Transition>
+                        <Transition when={subtitlesMenuOpen && !subtitlesSheet} name={subtitlesPanel ? 'slide-left' : 'fade'}>
+                            <SubtitlesMenu
+                                className={classnames(styles['layer'], subtitlesPanel ? styles['side-drawer-layer'] : styles['menu-layer'])}
+                                layout={subtitlesPanel ? 'panel' : null}
+                                onClose={closeSubtitlesMenu}
+                                {...subtitlesMenuProps}
+                            />
+                        </Transition>
+                        <BottomSheet
+                            className={styles['subtitles-sheet']}
+                            title={t('SUBTITLES')}
+                            show={subtitlesMenuOpen && subtitlesSheet}
+                            onCloseRequest={closeSubtitlesMenu}
+                            closeOnContentClick={false}
+                        >
+                            <SubtitlesMenu layout={'sheet'} {...subtitlesMenuProps} />
+                        </BottomSheet>
+                        <Transition when={audioMenuOpen} name={'fade'}>
+                            <AudioMenu
+                                className={classnames(styles['layer'], styles['menu-layer'])}
+                                audioTracks={video.state.audioTracks}
+                                selectedAudioTrackId={video.state.selectedAudioTrackId}
+                                onAudioTrackSelected={onAudioTrackSelected}
+                            />
+                        </Transition>
+                        <Transition when={speedMenuOpen} name={'fade'}>
+                            <SpeedMenu
+                                className={classnames(styles['layer'], styles['menu-layer'])}
+                                playbackSpeed={video.state.playbackSpeed}
+                                onPlaybackSpeedChanged={onPlaybackSpeedChanged}
+                            />
+                        </Transition>
+                        <Transition when={optionsMenuOpen} name={'fade'}>
+                            <OptionsMenu
+                                className={classnames(styles['layer'], styles['menu-layer'])}
+                                stream={player.selected?.stream}
+                                playbackDevices={playbackDevices}
+                                extraSubtitlesTracks={extraSubtitleTracks}
+                                selectedExtraSubtitlesTrackId={selectedExtraSubtitleTrackId}
+                            />
+                        </Transition>
+                        <Transition when={liveSyncMenuOpen} name={'fade'}>
+                            <LiveSyncSubtitlesModal
+                                {...liveSyncMenuProps}
+                                onClose={closeLiveSyncMenu}
+                            />
+                        </Transition>
+                    </React.Fragment>
             }
-            <ContextMenu on={[video.containerRef, bufferingRef, errorRef]} autoClose>
-                <OptionsMenu
-                    className={classnames(styles['layer'], styles['menu-layer'])}
-                    stream={player?.selected?.stream}
-                    playbackDevices={playbackDevices}
-                    extraSubtitlesTracks={extraSubtitleTracks}
-                    selectedExtraSubtitlesTrackId={selectedExtraSubtitleTrackId}
-                />
-            </ContextMenu>
-            <PlayerNavBar
-                className={classnames(styles['layer'], styles['nav-bar-layer'])}
-                title={player.title !== null ? player.title : ''}
-                hdrInfo={video.state.hdrInfo}
-                showClock={settings.showClockInPlayer}
-                onMouseDown={onBarMouseDown}
-            />
-            {
-                player.metaItem?.type === 'Ready' ?
-                    <SideDrawerButton
-                        className={classnames(styles['layer'], styles['side-drawer-button-layer'], { [styles['hidden']]: sideDrawerOpen })}
-                        onClick={toggleSideDrawer}
-                    />
-                    :
-                    null
-            }
-            <ControlBar
-                ref={controlBarRef}
-                className={classnames(styles['layer'], styles['control-bar-layer'])}
-                paused={video.state.paused}
-                time={keyboardSeekTime ?? video.state.time}
-                duration={video.state.duration}
-                buffered={video.state.buffered}
-                volume={video.state.volume}
-                muted={video.state.muted}
-                playbackSpeed={video.state.playbackSpeed}
-                subtitlesTracks={allSubtitleTracks}
-                subtitlesLoading={subtitlesLoading}
-                audioTracks={video.state.audioTracks}
-                metaItem={player.metaItem}
-                nextVideo={isEpg ? null : player.nextVideo}
-                stream={player.selected !== null ? player.selected.stream : null}
-                introOutro={player?.introOutro}
-                statisticsAvailable={statisticsMenuAvailable}
-                onPlayRequested={onPlayRequested}
-                onPauseRequested={onPauseRequested}
-                onNextVideoRequested={onNextVideoRequested}
-                onMuteRequested={onMuteRequested}
-                onUnmuteRequested={onUnmuteRequested}
-                onVolumeChangeRequested={onVolumeChangeRequested}
-                onSeekRequested={onSeekRequested}
-                onToggleOptionsMenu={toggleOptionsMenu}
-                shellCastSupported={shellCastSupported}
-                onToggleCastDevicesMenu={toggleCastDevicesMenu}
-                onToggleSubtitlesMenu={toggleSubtitlesMenu}
-                onToggleAudioMenu={toggleAudioMenu}
-                onToggleSpeedMenu={toggleSpeedMenu}
-                videoScale={video.state.videoScale}
-                videoScaleLabel={VIDEO_SCALE_LABELS[video.state.videoScale || 'contain']}
-                live={livePlayback}
-                liveTiming={video.state.live}
-                seekable={canSeek}
-                buffering={video.state.buffering || !video.state.loaded}
-                onVideoScaleChanged={onVideoScaleChanged}
-                onToggleStatisticsMenu={toggleStatisticsMenu}
-                onToggleSideDrawer={toggleSideDrawer}
-                buttonsMenuOpen={buttonsMenuOpen}
-                onToggleButtonsMenu={toggleButtonsMenu}
-                onMouseDown={onBarMouseDown}
-                onTouchEnd={onContainerMouseLeave}
-            />
-            <Indicator
-                className={classnames(styles['layer'], styles['indicator-layer'])}
-                videoState={video.state}
-                disabled={subtitlesMenuOpen || speedMenuOpen}
-            />
-            {
-                nextVideoPopupOpen ?
-                    <NextVideoPopup
-                        className={classnames(styles['layer'], styles['menu-layer'])}
-                        metaItem={metaItemContent}
-                        nextVideo={upcomingVideo}
-                        isEpg={isEpg}
-                        onDismiss={onDismissNextVideoPopup}
-                        onNextVideoRequested={isEpg ? undefined : onNextVideoRequested}
-                    />
-                    :
-                    null
-            }
-            {
-                introOutroPopupOpen ?
-                    <IntroOutroPopup
-                        className={classnames(styles['layer'], styles['intro-outro-layer'])}
-                        onClick={onIntroOutroButtonClicked}
-                        onDismiss={onDismissIntroOutroPopup}
-                        type={skipIntroOutroType}
-                    />
-                    :
-                    null
-            }
-            <Transition when={statisticsMenuOpen} name={'fade'}>
-                <StatisticsMenu
-                    className={classnames(styles['layer'], styles['menu-layer'])}
-                    {...statistics}
-                />
-            </Transition>
-            <Transition when={castDevicesMenuOpen} name={'fade'}>
-                <CastDevicesMenu
-                    className={classnames(styles['layer'], styles['menu-layer'])}
-                    devices={castDevices}
-                    loading={castDevicesLoading}
-                    onDeviceSelected={onCastDeviceSelected}
-                />
-            </Transition>
-            <Transition when={sideDrawerOpen} name={'slide-left'}>
-                <SideDrawer
-                    className={classnames(styles['layer'], styles['side-drawer-layer'])}
-                    metaItem={metaItemContent}
-                    seriesInfo={player.seriesInfo}
-                    isEpg={isEpg}
-                    closeSideDrawer={closeSideDrawer}
-                    selected={player.selected?.streamRequest?.path?.id}
-                />
-            </Transition>
-            <Transition when={subtitlesMenuOpen && !subtitlesSheet} name={subtitlesPanel ? 'slide-left' : 'fade'}>
-                <SubtitlesMenu
-                    className={classnames(styles['layer'], subtitlesPanel ? styles['side-drawer-layer'] : styles['menu-layer'])}
-                    layout={subtitlesPanel ? 'panel' : null}
-                    onClose={closeSubtitlesMenu}
-                    {...subtitlesMenuProps}
-                />
-            </Transition>
-            <BottomSheet
-                className={styles['subtitles-sheet']}
-                title={t('SUBTITLES')}
-                show={subtitlesMenuOpen && subtitlesSheet}
-                onCloseRequest={closeSubtitlesMenu}
-                closeOnContentClick={false}
-            >
-                <SubtitlesMenu layout={'sheet'} {...subtitlesMenuProps} />
-            </BottomSheet>
-            <Transition when={audioMenuOpen} name={'fade'}>
-                <AudioMenu
-                    className={classnames(styles['layer'], styles['menu-layer'])}
-                    audioTracks={video.state.audioTracks}
-                    selectedAudioTrackId={video.state.selectedAudioTrackId}
-                    onAudioTrackSelected={onAudioTrackSelected}
-                />
-            </Transition>
-            <Transition when={speedMenuOpen} name={'fade'}>
-                <SpeedMenu
-                    className={classnames(styles['layer'], styles['menu-layer'])}
-                    playbackSpeed={video.state.playbackSpeed}
-                    onPlaybackSpeedChanged={onPlaybackSpeedChanged}
-                />
-            </Transition>
-            <Transition when={optionsMenuOpen} name={'fade'}>
-                <OptionsMenu
-                    className={classnames(styles['layer'], styles['menu-layer'])}
-                    stream={player.selected?.stream}
-                    playbackDevices={playbackDevices}
-                    extraSubtitlesTracks={extraSubtitleTracks}
-                    selectedExtraSubtitlesTrackId={selectedExtraSubtitleTrackId}
-                />
-            </Transition>
-            <Transition when={liveSyncMenuOpen} name={'fade'}>
-                <LiveSyncSubtitlesModal
-                    {...liveSyncMenuProps}
-                    onClose={closeLiveSyncMenu}
-                />
-            </Transition>
         </div>
     );
 };

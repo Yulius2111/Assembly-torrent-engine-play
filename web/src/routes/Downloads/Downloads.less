@@ -26,6 +26,61 @@
         border-radius: var(--border-radius);
         background-color: var(--surface-background-color);
         color: var(--foreground-color-primary);
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+
+        &.checked {
+            outline: 2px solid var(--accent-background-color);
+            outline-offset: -2px;
+        }
+    }
+
+    .check {
+        flex: none;
+        display: grid;
+        place-items: center;
+        width: 1.5rem;
+        height: 1.5rem;
+        border-radius: 50%;
+        border: 2px solid var(--foreground-color-secondary);
+        font-size: 0.9rem;
+        font-weight: 700;
+        color: #fff;
+    }
+
+    .card.checked .check {
+        background-color: var(--accent-background-color);
+        border-color: var(--accent-background-color);
+    }
+
+    // Mode multi-pilih: dua tombol (Pilih semua, Hapus) menempel di paling atas daftar.
+    .select-bar {
+        position: sticky;
+        top: 0;
+        z-index: 3;
+        display: flex;
+        gap: 0.75rem;
+        margin: -1rem -1.5rem 0;
+        padding: 0.75rem 1.5rem;
+        background-color: var(--background-color-primary);
+    }
+
+    .select-btn {
+        flex: 1 1 0;
+        padding: 0.75rem 1rem;
+        border-radius: 0.75rem;
+        font-size: 0.9rem;
+        font-weight: 600;
+        color: var(--foreground-color-primary);
+        background: rgba(255, 255, 255, 0.13);
+
+        &.danger {
+            color: #fff;
+            background: #e5384a;
+        }
+
+        &:disabled { opacity: 0.4; }
     }
 
     .card-head {

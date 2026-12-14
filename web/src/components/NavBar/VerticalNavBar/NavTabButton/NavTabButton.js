@@ -5,6 +5,8 @@ const PropTypes = require('prop-types');
 const classnames = require('classnames');
 const { default: Icon } = require('@stremio/stremio-icons/react');
 const { Image } = require('stremio/components');
+const { default: FolderIcon } = require('./FolderIcon');
+const { default: DownloadLogo } = require('stremio/components/DownloadLogo');
 const styles = require('./styles');
 const { Link } = require('react-router-dom');
 
@@ -35,10 +37,16 @@ const NavTabButton = ({ className, logo, icon, label, href, selected, onClick })
                         renderFallback={renderLogoFallback}
                     />
                     :
-                    typeof icon === 'string' && icon.length > 0 ?
-                        <Icon className={styles['icon']} name={selected ? icon : `${icon}-outline`} />
+                    icon === 'offline' ?
+                        <FolderIcon className={styles['icon']} selected={selected} />
                         :
-                        null
+                        icon === 'downloads' ?
+                            <DownloadLogo className={styles['icon']} size={'2.2rem'} />
+                            :
+                            typeof icon === 'string' && icon.length > 0 ?
+                                <Icon className={styles['icon']} name={selected ? icon : `${icon}-outline`} />
+                                :
+                                null
             }
             {
                 typeof label === 'string' && label.length > 0 ?

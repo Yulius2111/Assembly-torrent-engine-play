@@ -40,6 +40,13 @@ import kotlin.math.roundToInt
 class AppSettings(ctx: Context) {
     private val p = ctx.getSharedPreferences("kataklik", Context.MODE_PRIVATE)
 
+    init {
+        // Bawaan baru: info torrent & tombol Setting disembunyikan. Berlaku sekali untuk pemasangan lama juga.
+        if (!p.getBoolean("uiDefaultsV3", false)) {
+            p.edit().putBoolean("showTools", false).putBoolean("showPreload", false).putBoolean("uiDefaultsV3", true).apply()
+        }
+    }
+
     private val _wifiOnly = mutableStateOf(p.getBoolean("mlWifiOnly", true))
     var wifiOnly: Boolean
         get() = _wifiOnly.value
@@ -89,7 +96,7 @@ class AppSettings(ctx: Context) {
         get() = _softwareDecode.value
         set(v) { _softwareDecode.value = v; p.edit().putBoolean("softDecode", v).apply() }
 
-    private val _showTools = mutableStateOf(p.getBoolean("showTools", true))
+    private val _showTools = mutableStateOf(p.getBoolean("showTools", false))
     var showTools: Boolean
         get() = _showTools.value
         set(v) { _showTools.value = v; p.edit().putBoolean("showTools", v).apply() }
@@ -101,7 +108,7 @@ class AppSettings(ctx: Context) {
         set(v) { _brightness.value = v; p.edit().putFloat("brightness", v).apply() }
 
     /** Tampilkan kartu "PRELOAD TORRENT" (peers, speed, buffer) di player selagi torrent dimuat. */
-    private val _showPreload = mutableStateOf(p.getBoolean("showPreload", true))
+    private val _showPreload = mutableStateOf(p.getBoolean("showPreload", false))
     var showPreload: Boolean
         get() = _showPreload.value
         set(v) { _showPreload.value = v; p.edit().putBoolean("showPreload", v).apply() }
