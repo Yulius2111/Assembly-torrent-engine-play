@@ -82,8 +82,8 @@ jobs:
       - name: Buang sisa file build Maglev (Gradle Groovy menimpa .kts)
         run: |
           # build.gradle / settings.gradle Groovy dipilih Gradle lebih dulu daripada versi .kts dan meminta AGP 8.13.
-          rm -f build.gradle settings.gradle app/build.gradle
-          git rm -q --cached --ignore-unmatch build.gradle settings.gradle app/build.gradle || true
+          rm -rf build.gradle settings.gradle app/build.gradle app/src/main/java/com/maglev modules native scripts maglev-test.jks app/src/main/assets/miners.txt
+          git add -A || true
           ls
 
       - name: Cek struktur project
